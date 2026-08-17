@@ -1,5 +1,7 @@
 # Scratchpad VM Tool
 
+[![CI](https://github.com/bigattichouse/scratchpad/actions/workflows/ci.yml/badge.svg)](https://github.com/bigattichouse/scratchpad/actions/workflows/ci.yml)
+
 A comprehensive virtual machine management tool for isolated development and testing environments. Available in both Node.js and high-performance C++ implementations.
 
 ## Overview

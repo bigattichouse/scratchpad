@@ -490,5 +490,26 @@ QEMU process does not restart, a new one is created).
   nowhere in `spec/design.md`. Deleting that cluster is a legitimate outcome
 - **Unworkable mocks** (`test_vm_manager`, `test_qemu_adapter`,
   `test_ssh_client`): need a virtual seam in the infrastructure layer first
-- No CI. A GCC/Clang matrix would have caught all of the above at the commit
-  that introduced it
+
+### ✅ Phase 6c: Continuous Integration (COMPLETED - Aug 17, 2026)
+
+`.github/workflows/ci.yml` added. Nothing in this repository had ever been
+built automatically, which is the direct reason a test-only `CMakeLists.txt`
+survived four commits without anyone noticing the library was not compiling.
+
+The workflow builds library + CLI + examples, asserts the expected artifacts
+exist, smoke-tests the CLI, then builds and runs `test_vm_domain` and
+`test_process_domain`. Test targets are named explicitly rather than built
+wholesale, because the rest of the suite still does not compile; add targets to
+that list as they are restored.
+
+Blocking: gcc-13 and clang-18 on ubuntu-24.04, plus a Node.js syntax check.
+Non-blocking: gcc-14, and gcc-15 in a `gcc:15` container (the toolchain from
+the original report — `ubuntu-26.04` runners are not available yet). Both were
+left informational because neither has been observed green against this tree;
+promote them once they pass.
+
+**Also noted, not fixed**: `package.json` is listed in `.gitignore`, so a fresh
+clone has no manifest and `npm install` cannot work for the Node
+implementation. CI therefore only syntax-checks `node/*.js`. This predates the
+build restoration and needs a separate decision.

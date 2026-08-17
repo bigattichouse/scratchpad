@@ -1,0 +1,176 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# A second push to the same branch cancels the first; main is left alone.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  # gcc-13 and clang-18 are known green and gate the build.
+  # gcc-14 has not been run against this tree yet, so it reports without
+  # failing the workflow. Once it passes, set `experimental: false` on it so
+  # regressions are caught rather than tolerated.
+  cpp:
+    name: C++ (${{ matrix.compiler }})
+    runs-on: ubuntu-24.04
+    continue-on-error: ${{ matrix.experimental }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - compiler: gcc-13
+            packages: g++-13
+            cc: gcc-13
+            cxx: g++-13
+            experimental: false
+          - compiler: clang-18
+            packages: clang-18
+            cc: clang-18
+            cxx: clang++-18
+            experimental: false
+          - compiler: gcc-14
+            packages: g++-14
+            cc: gcc-14
+            cxx: g++-14
+            experimental: true
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake pkg-config ninja-build \
+            libssh-dev libcurl4-openssl-dev libssl-dev \
+            qemu-system-x86 \
+            ${{ matrix.packages }}
+
+      # Library, CLI and examples. This is the configuration that was broken:
+      # cpp/CMakeLists.txt had been replaced with a test-only stub that never
+      # compiled src/lib or src/cli, so nothing here was built for four commits.
+      - name: Configure (library, CLI, examples)
+        env:
+          CC: ${{ matrix.cc }}
+          CXX: ${{ matrix.cxx }}
+        run: >
+          cmake -S cpp -B build -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          -DBUILD_TESTING=OFF
+          -DBUILD_EXAMPLES=ON
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Check expected artifacts exist
+        run: |
+          set -eux
+          test -x build/bin/scratchpad
+          test -f build/lib/libscratchpad.so
+          test -f build/lib/libscratchpad.a
+          test -x build/examples/basic_usage_example
+          test -x build/examples/async_operations_example
+
+      # The CLI constructs the full service bundle on startup, so these
+      # subcommands exercise VMManager, ImageManager and ResourceManager
+      # together, including QEMU detection.
+      - name: CLI smoke test
+        run: |
+          set -eux
+          ./build/bin/scratchpad --quiet version
+          ./build/bin/scratchpad --quiet help
+          ./build/bin/scratchpad --quiet images
+          ./build/bin/scratchpad --quiet resources
+          ./build/bin/scratchpad --quiet list
+
+      # Only the two green targets are built by name. The rest of the suite
+      # does not compile yet -- see cpp/tests/README.md for the triage. Add
+      # targets here as they are brought back.
+      - name: Configure (tests)
+        env:
+          CC: ${{ matrix.cc }}
+          CXX: ${{ matrix.cxx }}
+        run: >
+          cmake -S cpp -B build-tests -G Ninja
+          -DCMAKE_BUILD_TYPE=Debug
+          -DBUILD_TESTING=ON
+          -DBUILD_EXAMPLES=OFF
+
+      - name: Build tests
+        run: >
+          cmake --build build-tests --parallel
+          --target test_vm_domain test_process_domain
+
+      - name: Run tests
+        run: |
+          set -eux
+          ./build-tests/tests/unit/domain/test_vm_domain
+          ./build-tests/tests/unit/domain/test_process_domain
+
+  # Ubuntu 26.04 runners are not available yet, so GCC 15 is exercised in a
+  # container instead. This is the toolchain the original bug report used.
+  #
+  # Non-blocking on purpose: it has never been run green here. Once it passes,
+  # delete continue-on-error so regressions actually fail the build.
+  cpp-gcc15:
+    name: C++ (gcc-15, informational)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    container: gcc:15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            cmake pkg-config ninja-build \
+            libssh-dev libcurl4-openssl-dev libssl-dev
+
+      - name: Report compiler version
+        run: g++ --version
+
+      - name: Configure
+        run: >
+          cmake -S cpp -B build -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          -DBUILD_TESTING=OFF
+          -DBUILD_EXAMPLES=ON
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Build and run tests
+        run: |
+          set -eux
+          cmake -S cpp -B build-tests -G Ninja \
+            -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON -DBUILD_EXAMPLES=OFF
+          cmake --build build-tests --parallel \
+            --target test_vm_domain test_process_domain
+          ./build-tests/tests/unit/domain/test_vm_domain
+          ./build-tests/tests/unit/domain/test_process_domain
+
+  node:
+    name: Node.js
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      # A syntax check only: package.json is listed in .gitignore, so a clone
+      # has no manifest to install dependencies from.
+      - name: Syntax check
+        run: |
+          set -eux
+          for f in node/*.js; do
+            node --check "$f"
+          done

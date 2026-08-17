@@ -50,6 +50,28 @@ quota/alerting cluster that appears nowhere in `spec/design.md`; and the rest
 need a virtual seam in the infrastructure layer before their gmock helpers can
 work at all.
 
+## Continuous integration
+
+`.github/workflows/ci.yml` builds the library, CLI and examples, checks the
+expected artifacts exist, smoke-tests the CLI, then builds and runs the green
+test targets.
+
+| Job | Gates the build? |
+|---|---|
+| gcc-13, clang-18 (ubuntu-24.04) | yes |
+| gcc-14 (ubuntu-24.04) | no — not yet run green against this tree |
+| gcc-15 (`gcc:15` container) | no — the toolchain from the original bug report |
+| Node.js syntax check | yes |
+
+The two non-blocking jobs report without failing the workflow. When one passes,
+promote it: clear `experimental: true` for gcc-14, or drop `continue-on-error`
+from the gcc-15 job. GCC 15 runs in a container because `ubuntu-26.04` runners
+are not available yet; move it to a runner when they are.
+
+The CLI smoke test is not incidental — the binary constructs the whole service
+bundle at startup, so `scratchpad version` alone exercises VMManager,
+ImageManager, ResourceManager and QEMU detection together.
+
 ## Building
 
 ### Prerequisites
