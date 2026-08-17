@@ -1,5 +1,12 @@
 # C++ Implementation Status
 
+> **Current state (Aug 2026):** the library, CLI and examples build clean on
+> GCC 13.3 / Ubuntu 24.04; domain tests pass 66/66; most of the rest of the test
+> suite does not compile. See **Phase 6** at the end of this document — it is
+> the accurate summary. Phases 2–5 below are kept as a historical record and
+> contain claims that later proved wrong, because they were measured against a
+> build configuration that never compiled the library.
+
 ## Overview
 This document tracks the implementation progress of the C++ scratchpad VM management system, converted from the Node.js version with Domain-Driven Design architecture.
 
@@ -378,3 +385,70 @@ The comprehensive test suite provides:
 - **Application Layer**: 95% compilation issues resolved ✅
 - **Infrastructure Layer**: Architecture complete, ready for final integration ✅
 - **Build System**: CMake + GoogleTest working, minor cleanup needed ✅
+
+---
+
+### ✅ Phase 6: Build Restoration (COMPLETED - Aug 17, 2026)
+
+**Context**: An external contributor reported that `main` did not compile. It
+did not compile on the original development machine either. The "95% resolved"
+figure above was measured against a `cpp/CMakeLists.txt` that had been replaced
+with a **test-only stub** — it never ran `add_subdirectory(src/lib)` or
+`add_subdirectory(src/cli)`, so neither the library nor the CLI had been
+compiled since commit `3ac58bc`. Four commits of drift accumulated behind that
+gap unnoticed.
+
+**Build system**:
+1. Restored the full `cpp/CMakeLists.txt` from `f3ea4d6` (library, CLI, tests, examples)
+2. Removed the accidentally committed `cpp/build/` tree (148 files, including a
+   `CMakeCache.txt` hardcoding absolute paths that broke fresh clones)
+3. `CMAKE_POSITION_INDEPENDENT_CODE ON` — vendored static deps (fmt, spdlog) are
+   linked into `libscratchpad.so`
+4. Kept FetchContent targets out of `install(EXPORT)` via `$<BUILD_INTERFACE:>`
+5. Library output redirected to `build/lib/` to match the docs and `build_and_test.sh`
+
+**Application layer** — the substantive change. `VMManager`, `ImageManager` and
+`ResourceManager` were stale pimpl-style headers that **no code implemented**,
+while their `*Impl` classes and the CLI had moved to a virtual-interface design.
+`ImageManagerImpl` carried the line `// No longer needed since we don't inherit`.
+All three public headers were rewritten as the interfaces their implementations
+and the CLI actually use. This reverses the Phase 5 item "Converted
+ImageManagerImpl from inheritance to standalone class" and supersedes the
+4-parameter `ProgressCallback` decision (the implementation reports
+`(image_name, ProgressInfo)`).
+
+**Structural defects fixed**:
+- Seven headers duplicated and diverged between `include/` and `src/lib/` — two
+  different `QemuAdapter` classes were in play, an ODR violation. Infrastructure
+  headers are now library-private; domain headers live only in `include/`
+- `ExecutionContext` implemented but never declared in any header
+- `ExecutionContext` and `SSHCredentials` members defined in two files each
+- `~SSHConnection` non-virtual on an abstract base, and calling a pure virtual
+- `Logger::log_formatted` declared but never defined
+- `types_minimal.cpp` removed (a second, divergent copy of `types_impl.cpp`)
+
+**Implemented rather than stubbed**: `QemuAdapter::is_qemu_available()`,
+`QemuAdapter::build_options()`, `SSHClient::execute_command()`, and SFTP-backed
+`copy_file_to_remote()` / `copy_file_from_remote()`.
+
+**Behavioral change**: `VirtualMachine` permitted `Stopped → Running` directly,
+bypassing `Starting` — the state in which the QEMU process is launched — so a VM
+could report as running with no process behind it. `InvalidStatusTransitions`
+already asserted this should throw. The transition is now rejected and the four
+tests that relied on the shortcut go through `Starting`.
+
+**Results**:
+- **Full build**: library (shared + static), CLI and both examples build clean
+  on GCC 13.3 / Ubuntu 24.04 ✅
+- **`build_and_test.sh`**: passes end to end, including CLI smoke tests ✅
+- **Domain Tests**: 66/66 passing, now linked against the real library ✅
+- **Test suite**: `test_vm_domain` builds; the other nine targets do not — they
+  assert against methods never implemented. See `README.md` ⏳
+
+**Outstanding**:
+- Application-layer and infrastructure test targets need features implemented or
+  tests pruned
+- gmock helpers in `tests/utils/` need a virtual seam in the infrastructure
+  layer before they can be reinstated
+- No CI. A GCC/Clang matrix would have caught all of the above at the commit
+  that introduced it

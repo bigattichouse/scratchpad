@@ -2,6 +2,41 @@
 
 A comprehensive test suite for the Scratchpad VM management system, ensuring reliability, performance, and feature parity with the Node.js implementation.
 
+> ## ⚠️ Build status
+>
+> Most of this suite does not currently compile. It was written ahead of the
+> implementation and asserts against methods that were never built.
+>
+> | Target | Status |
+> |---|---|
+> | `test_vm_domain` (VMId, VMConfiguration, VirtualMachine) | ✅ 66/66 passing |
+> | `test_process_domain` | ❌ 23 errors |
+> | `test_communication_domain` | ❌ 197 errors |
+> | `test_config_and_errors` | ❌ 67 errors |
+> | `test_vm_manager` | ❌ needs mocks |
+> | `test_image_manager` | ❌ 95 errors |
+> | `test_resource_manager` | ❌ 124 errors |
+> | `test_qemu_adapter`, `test_ssh_client` | ❌ need mocks |
+>
+> Representative missing members: `QemuProcess::runtime()`,
+> `get_memory_from_cmdline()`, `is_kvm_enabled()`,
+> `ProcessResourceUsage::open_files` / `::threads`. Fixing these means either
+> implementing the features or pruning the tests — it is a design decision, not
+> a mechanical repair.
+>
+> `utils/mock_qemu_adapter.*` and `utils/mock_ssh_client.*` are commented out of
+> `CMakeLists.txt`. They mocked stub headers that were deleted (no
+> implementation ever matched them), and the real `QemuAdapter` / `SSHClient`
+> expose mostly `static` methods, which gmock cannot intercept. Reinstating them
+> requires introducing a virtual seam in the infrastructure layer first.
+>
+> Build the working target with:
+> ```bash
+> cmake -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON -B build
+> cmake --build build --target test_vm_domain -j$(nproc)
+> ./build/tests/unit/domain/test_vm_domain
+> ```
+
 ## Overview
 
 The test suite covers all layers of the application with over **600 test cases** across:

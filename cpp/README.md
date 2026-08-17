@@ -19,33 +19,36 @@ This C++ implementation provides both a standalone executable and a linkable lib
 
 ## Testing
 
-This implementation includes a comprehensive test suite with **600+ test cases** covering:
-- Domain logic and business rules ✅ **90% PASSING**
-- Application service orchestration  
-- Error handling and edge cases
-- Concurrent operations and thread safety
-- Mock-based testing for external dependencies
+### Quick Test Run
+```bash
+cd cpp
+cmake -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON -B build
+cmake --build build -j$(nproc)
+
+# Domain tests: 66/66 passing
+./build/tests/unit/domain/test_vm_domain
+```
 
 See [tests/README.md](tests/README.md) for detailed testing documentation.
 
-### Quick Test Run
-```bash
-cd cpp && mkdir build && cd build
-cmake -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON ..
-make -j$(nproc)
+### Current test status
 
-# Run working domain tests (90% success rate)
-./tests/unit/domain/test_vm_domain
+**Passing:** `test_vm_domain` — 66/66 (VMId, VMConfiguration, VirtualMachine),
+linked against the full library.
 
-# Run all tests  
-ctest --verbose
-```
+**Not currently building:** the application-layer and remaining domain test
+targets (`test_resource_manager`, `test_image_manager`, `test_vm_manager`,
+`test_communication_domain`, `test_process_domain`, `test_config_and_errors`,
+`test_qemu_adapter`, `test_ssh_client`).
 
-### ✅ Current Status: Phase 2 Domain Implementation COMPLETE
-- **VirtualMachine, VMId, VMConfiguration**: Fully implemented and tested
-- **Error handling**: Comprehensive exception hierarchy
-- **Build system**: CMake + GoogleTest integration working
-- **59/66 domain tests passing** (90% success rate)
+These were written ahead of the implementation and assert against methods that
+were never built — `QemuProcess::runtime()`, `get_memory_from_cmdline()`,
+`is_kvm_enabled()`, `ProcessResourceUsage::open_files`, and similar. Bringing
+them back means either implementing those features or pruning the tests; it is
+not a mechanical fix. The gmock helpers in `tests/utils/` are disabled in
+`tests/CMakeLists.txt` for a related reason: they mock infrastructure classes
+whose methods are `static`, which gmock cannot intercept without a virtual seam
+in the infrastructure layer.
 
 ## Building
 
@@ -79,24 +82,31 @@ sudo dnf install gcc-c++ cmake pkg-config qemu-system-x86 \
 ### Build Steps
 
 ```bash
-# Clone and enter the C++ directory
+# Enter the C++ directory
 cd cpp
 
-# Create build directory
-mkdir build && cd build
-
-# Configure with CMake
-cmake -DCMAKE_BUILD_TYPE=Release ..
+# Configure (BUILD_TESTING=OFF: see the test status section above)
+cmake -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -B build
 
 # Build the project
-cmake --build . --parallel
-
-# Run tests (optional)
-ctest --output-on-failure
+cmake --build build --parallel
 
 # Install (optional)
-sudo cmake --install .
+sudo cmake --install build
 ```
+
+This produces:
+
+```
+build/bin/scratchpad               # CLI executable
+build/lib/libscratchpad.so         # shared library
+build/lib/libscratchpad.a          # static library
+build/examples/basic_usage_example
+build/examples/async_operations_example
+```
+
+Or from the repository root, `./build_and_test.sh` runs the same build plus a
+dependency check and CLI smoke tests.
 
 ### Build Options
 

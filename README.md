@@ -53,10 +53,9 @@ sudo apt-get install build-essential cmake qemu-system-x86 libssh-dev libcurl4-o
 
 # Build and install
 cd cpp
-mkdir build && cd build
-cmake -DCMAKE_BUILD_TYPE=Release ..
-make -j$(nproc)
-sudo make install
+cmake -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -B build
+cmake --build build -j$(nproc)
+sudo cmake --install build
 
 # Create and manage VMs
 scratchpad images                                    # List available images
@@ -91,15 +90,19 @@ npm install
 
 ```bash
 cd cpp
-mkdir build && cd build
-cmake -DCMAKE_BUILD_TYPE=Release ..
-make -j$(nproc)
+cmake -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -B build
+cmake --build build -j$(nproc)
 
 # Create and use VMs
-VM_ID=$(./bin/scratchpad create ubuntu-22.04)
-./bin/scratchpad start $VM_ID
-./bin/scratchpad execute $VM_ID "echo 'Hello World'"
+VM_ID=$(./build/bin/scratchpad create ubuntu-22.04)
+./build/bin/scratchpad start $VM_ID
+./build/bin/scratchpad execute $VM_ID "echo 'Hello World'"
 ```
+
+> **Build status:** the library, CLI and examples build clean on GCC 13 /
+> Ubuntu 24.04. Most of the unit test suite does not yet compile — see
+> [cpp/README.md](cpp/README.md#current-test-status) before enabling
+> `-DBUILD_TESTING=ON`.
 
 ## Available Commands
 
