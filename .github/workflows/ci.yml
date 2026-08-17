@@ -12,10 +12,7 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  # gcc-13 and clang-18 are known green and gate the build.
-  # gcc-14 has not been run against this tree yet, so it reports without
-  # failing the workflow. Once it passes, set `experimental: false` on it so
-  # regressions are caught rather than tolerated.
+  # All three gate the build; each has been observed green against this tree.
   cpp:
     name: C++ (${{ matrix.compiler }})
     runs-on: ubuntu-24.04
@@ -38,10 +35,10 @@ jobs:
             packages: g++-14
             cc: gcc-14
             cxx: g++-14
-            experimental: true
+            experimental: false
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Install dependencies
         run: |
@@ -124,7 +121,7 @@ jobs:
     continue-on-error: true
     container: gcc:15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Install dependencies
         run: |
@@ -160,11 +157,11 @@ jobs:
     name: Node.js
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
-          node-version: '20'
+          node-version: '22'
 
       # A syntax check only: package.json is listed in .gitignore, so a clone
       # has no manifest to install dependencies from.

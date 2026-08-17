@@ -53,17 +53,20 @@ endif()
 
 # System dependencies
 
-# Check for libssh
-pkg_check_modules(LIBSSH REQUIRED libssh>=0.9.0)
-if(LIBSSH_FOUND)
-    message(STATUS "Found libssh: ${LIBSSH_VERSION}")
-    add_library(ssh INTERFACE)
-    target_include_directories(ssh INTERFACE ${LIBSSH_INCLUDE_DIRS})
-    target_link_libraries(ssh INTERFACE ${LIBSSH_LIBRARIES})
-    target_compile_options(ssh INTERFACE ${LIBSSH_CFLAGS_OTHER})
-else()
-    message(FATAL_ERROR "libssh not found. Please install libssh development package.")
-endif()
+# Check for libssh.
+#
+# IMPORTED_TARGET rather than a hand-rolled INTERFACE library. The previous
+# version created `add_library(ssh INTERFACE)` and then linked it against
+# ${LIBSSH_LIBRARIES}, which pkg-config reports as the bare name "ssh" -- the
+# same name as the target. CMake resolved that back to the target itself, so
+# -lssh was never emitted and libssh was never actually linked.
+#
+# That went unnoticed because Ubuntu's libcurl.so.4 is itself linked against
+# libssh.so.4, satisfying the symbols transitively. On any distribution whose
+# curl is built without SSH support the link fails with several dozen
+# undefined references to ssh_* and sftp_*.
+pkg_check_modules(LIBSSH REQUIRED IMPORTED_TARGET libssh>=0.9.0)
+message(STATUS "Found libssh: ${LIBSSH_VERSION}")
 
 # Check for libcurl
 find_package(CURL REQUIRED)
@@ -103,7 +106,7 @@ target_link_libraries(scratchpad_deps INTERFACE
     spdlog::spdlog
     CLI11::CLI11
     nlohmann_json::nlohmann_json
-    ssh
+    PkgConfig::LIBSSH
     CURL::libcurl
     OpenSSL::SSL
     OpenSSL::Crypto
