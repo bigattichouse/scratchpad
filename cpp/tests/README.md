@@ -4,38 +4,73 @@ A comprehensive test suite for the Scratchpad VM management system, ensuring rel
 
 > ## ⚠️ Build status
 >
-> Most of this suite does not currently compile. It was written ahead of the
-> implementation and asserts against methods that were never built.
+> Part of this suite was written ahead of the implementation and asserts against
+> code that was never built. Two targets pass today; the rest do not compile.
 >
 > | Target | Status |
 > |---|---|
 > | `test_vm_domain` (VMId, VMConfiguration, VirtualMachine) | ✅ 66/66 passing |
-> | `test_process_domain` | ❌ 23 errors |
-> | `test_communication_domain` | ❌ 197 errors |
-> | `test_config_and_errors` | ❌ 67 errors |
-> | `test_vm_manager` | ❌ needs mocks |
-> | `test_image_manager` | ❌ 95 errors |
-> | `test_resource_manager` | ❌ 124 errors |
-> | `test_qemu_adapter`, `test_ssh_client` | ❌ need mocks |
+> | `test_process_domain` (QemuProcess) | ✅ 20/20 passing |
+> | `test_communication_domain` | ❌ ~197 errors |
+> | `test_resource_manager` | ❌ ~124 errors |
+> | `test_image_manager` | ❌ ~95 errors |
+> | `test_config_and_errors` | ❌ ~67 errors |
+> | `test_vm_manager`, `test_qemu_adapter`, `test_ssh_client` | ❌ need mocks |
 >
-> Representative missing members: `QemuProcess::runtime()`,
-> `get_memory_from_cmdline()`, `is_kvm_enabled()`,
-> `ProcessResourceUsage::open_files` / `::threads`. Fixing these means either
-> implementing the features or pruning the tests — it is a design decision, not
-> a mechanical repair.
+> ```bash
+> cmake -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON -B build
+> cmake --build build --target test_vm_domain test_process_domain -j$(nproc)
+> ./build/tests/unit/domain/test_vm_domain
+> ./build/tests/unit/domain/test_process_domain
+> ```
+>
+> ### What the remaining failures actually are
+>
+> They are not one problem. Anyone picking this up should triage before writing
+> code, because one group is worth deleting rather than fixing.
+>
+> **A. Subsystems the spec gestures at but never designed** —
+> `test_communication_domain`, `test_config_and_errors`.
+>
+> These reference types that exist nowhere in the codebase: `ConnectionQuality`,
+> `ExecutionResourceUsage`, `AuthenticationMethod`, `ErrorContext`,
+> `ErrorSeverity`, `ErrorTracker`, `recovery_suggestions`, `to_log_entry()`,
+> and `make_vm_error()`-style factories.
+>
+> `spec/design.md` asks for the capability in one line each — "**ErrorHandler** -
+> Centralized error processing and recovery", "Graceful degradation strategies",
+> "**MetricsCollector** - Performance and usage statistics" — but never fixes a
+> shape. The test author invented a concrete API for a bullet point. Making
+> these pass means doing that design, and the existing tests would silently
+> become the specification. Decide that deliberately.
+>
+> **B. Tests for the retired manager API** — `test_resource_manager`,
+> `test_image_manager`.
+>
+> These target the old pimpl-style `ResourceManager` / `ImageManager` headers
+> that no code ever implemented, replaced with the interfaces the CLI and the
+> `*Impl` classes actually use. Mixed content:
+>
+> - *Renames of things that exist*: `image_exists` → `is_image_available`,
+>   `delete_image` → `remove_image`, `release_port` → `deallocate_port`
+> - *Never built, and never designed*: quotas
+>   (`allocate_resources_with_quota`, `get_quota_usage`), alerting
+>   (`get_active_alerts`), `get_performance_metrics`,
+>   `get_resource_usage_history`
+>
+> The word `quota` appears zero times in `spec/design.md`. That cluster entered
+> through the header and the tests, not through the design, and deleting it is a
+> legitimate outcome that costs nothing.
+>
+> **C. Mocks that cannot work as written** — `test_vm_manager`,
+> `test_qemu_adapter`, `test_ssh_client`.
 >
 > `utils/mock_qemu_adapter.*` and `utils/mock_ssh_client.*` are commented out of
 > `CMakeLists.txt`. They mocked stub headers that were deleted (no
 > implementation ever matched them), and the real `QemuAdapter` / `SSHClient`
 > expose mostly `static` methods, which gmock cannot intercept. Reinstating them
-> requires introducing a virtual seam in the infrastructure layer first.
->
-> Build the working target with:
-> ```bash
-> cmake -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON -B build
-> cmake --build build --target test_vm_domain -j$(nproc)
-> ./build/tests/unit/domain/test_vm_domain
-> ```
+> requires introducing a virtual seam in the infrastructure layer first — a
+> design change, not a test fix.
 
 ## Overview
 

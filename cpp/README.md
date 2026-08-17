@@ -23,32 +23,32 @@ This C++ implementation provides both a standalone executable and a linkable lib
 ```bash
 cd cpp
 cmake -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON -B build
-cmake --build build -j$(nproc)
+cmake --build build --target test_vm_domain test_process_domain -j$(nproc)
 
-# Domain tests: 66/66 passing
-./build/tests/unit/domain/test_vm_domain
+./build/tests/unit/domain/test_vm_domain      # 66/66
+./build/tests/unit/domain/test_process_domain # 20/20
 ```
 
 See [tests/README.md](tests/README.md) for detailed testing documentation.
 
 ### Current test status
 
-**Passing:** `test_vm_domain` — 66/66 (VMId, VMConfiguration, VirtualMachine),
-linked against the full library.
+**Passing (86 tests):** `test_vm_domain` (VMId, VMConfiguration,
+VirtualMachine) and `test_process_domain` (QemuProcess), both linked against
+the full library.
 
-**Not currently building:** the application-layer and remaining domain test
-targets (`test_resource_manager`, `test_image_manager`, `test_vm_manager`,
-`test_communication_domain`, `test_process_domain`, `test_config_and_errors`,
-`test_qemu_adapter`, `test_ssh_client`).
+**Not currently building:** `test_communication_domain`,
+`test_resource_manager`, `test_image_manager`, `test_config_and_errors`,
+`test_vm_manager`, `test_qemu_adapter`, `test_ssh_client`.
 
-These were written ahead of the implementation and assert against methods that
-were never built — `QemuProcess::runtime()`, `get_memory_from_cmdline()`,
-`is_kvm_enabled()`, `ProcessResourceUsage::open_files`, and similar. Bringing
-them back means either implementing those features or pruning the tests; it is
-not a mechanical fix. The gmock helpers in `tests/utils/` are disabled in
-`tests/CMakeLists.txt` for a related reason: they mock infrastructure classes
-whose methods are `static`, which gmock cannot intercept without a virtual seam
-in the infrastructure layer.
+These fall into three groups, and one of them is probably worth deleting rather
+than fixing — the triage is written up in
+[tests/README.md](tests/README.md#what-the-remaining-failures-actually-are).
+In short: some reference subsystems the spec asks for in a single line but
+never designs; some test a manager API that has since been retired, including a
+quota/alerting cluster that appears nowhere in `spec/design.md`; and the rest
+need a virtual seam in the infrastructure layer before their gmock helpers can
+work at all.
 
 ## Building
 

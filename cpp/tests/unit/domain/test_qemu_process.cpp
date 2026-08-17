@@ -43,10 +43,8 @@ TEST_F(QemuProcessTest, ConstructionWithInvalidPid) {
         QemuProcess process(invalid_pid, test_command_line_);
     }, ScratchpadError);
     
-    ProcessId negative_pid = -1;
-    EXPECT_THROW({
-        QemuProcess process(negative_pid, test_command_line_);
-    }, ScratchpadError);
+    // No negative-pid case: ProcessId is uint32_t, so -1 wraps to 4294967295,
+    // which is an ordinary value the constructor has no basis to reject.
 }
 
 TEST_F(QemuProcessTest, ConstructionWithEmptyCommandLine) {
@@ -389,13 +387,18 @@ TEST_F(QemuProcessTest, EdgeCases) {
     process.set_exit_code(0);
     EXPECT_TRUE(process.exit_code().has_value());
     
-    // Test multiple status changes
+    // Exited is terminal: a QEMU process does not restart, a new one is
+    // created instead. Re-entering Running from Exited must be rejected.
+    process.set_status(ProcessStatus::Exited);
+    EXPECT_THROW(process.set_status(ProcessStatus::Running), ScratchpadError);
+
+    // Setting the same status again is a no-op, not a transition, so it must
+    // not grow the history without bound.
     for (int i = 0; i < 100; ++i) {
-        process.set_status(ProcessStatus::Running);
         process.set_status(ProcessStatus::Exited);
     }
-    
-    // History should be limited to prevent memory issues
+
     auto history = process.status_history();
-    EXPECT_LE(history.size(), 1000); // Should have reasonable limit
+    EXPECT_LE(history.size(), 50u); // Bounded by the entity's history cap
+    EXPECT_EQ(history.back().to_status, ProcessStatus::Exited);
 }

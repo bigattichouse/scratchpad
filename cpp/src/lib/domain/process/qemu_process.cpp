@@ -4,12 +4,21 @@
 
 namespace scratchpad {
 
+namespace {
+// Health thresholds for is_healthy()
+constexpr double CPU_UNHEALTHY_PERCENT = 90.0;
+constexpr uint64_t MEMORY_UNHEALTHY_MULTIPLIER = 2; // x the VM's configured memory
+} // namespace
+
 QemuProcess::QemuProcess(ProcessId pid, const std::vector<std::string>& command_line)
     : process_id_(pid)
     , command_line_(command_line)
     , status_(ProcessStatus::Starting)
     , created_at_(std::chrono::system_clock::now())
-    , last_check_(created_at_) {
+    , last_check_(created_at_)
+    // The process enters Starting at construction, so that is when its status
+    // last changed; leaving this default-initialised reported the epoch.
+    , last_status_change_(created_at_) {
     
     if (pid == 0) {
         THROW_PROCESS_ERROR(ErrorCode::InvalidArgument, "Process ID cannot be zero", pid);
@@ -71,12 +80,15 @@ void QemuProcess::set_status(ProcessStatus new_status) {
 }
 
 void QemuProcess::set_exit_code(int exit_code) {
-    if (status_ != ProcessStatus::Exited) {
+    // Reaping a process yields its exit code before the caller flips the status
+    // to Exited, so Running is accepted here too. Only a process that never ran
+    // is rejected.
+    if (status_ == ProcessStatus::Starting) {
         THROW_PROCESS_ERROR(ErrorCode::InvalidArgument,
-                           "Cannot set exit code for process that hasn't exited",
+                           "Cannot set exit code for a process that has not run",
                            process_id_);
     }
-    
+
     exit_code_ = exit_code;
 }
 
@@ -138,7 +150,32 @@ bool QemuProcess::is_healthy() const {
     if (time_since_check > std::chrono::seconds(30)) {
         return false; // Stale check
     }
-    
+
+    // Sustained near-total CPU saturation
+    if (current_resource_usage_.cpu_percent >= CPU_UNHEALTHY_PERCENT) {
+        return false;
+    }
+
+    // Resident memory far above what the VM was given. Measured against the
+    // -m value from the command line rather than a fixed ceiling, so the
+    // threshold scales with the VM instead of penalising large guests.
+    if (current_resource_usage_.memory_rss_bytes > 0) {
+        if (auto configured = get_memory_size()) {
+            try {
+                const uint64_t configured_mb = std::stoull(*configured);
+                const uint64_t limit_bytes =
+                    configured_mb * 1024 * 1024 * MEMORY_UNHEALTHY_MULTIPLIER;
+                if (limit_bytes > 0 && current_resource_usage_.memory_rss_bytes > limit_bytes) {
+                    return false;
+                }
+            } catch (const std::exception&) {
+                // Unparseable -m value: skip the memory check rather than
+                // report a false negative on health.
+            }
+        }
+    }
+
+
     // Check for recent error log entries (last 5 minutes)
     auto now = std::chrono::system_clock::now();
     auto cutoff = now - std::chrono::minutes(5);
@@ -195,7 +232,7 @@ std::string QemuProcess::get_command_line_string() const {
 
 std::optional<std::string> QemuProcess::get_vm_name() const {
     // Look for -name parameter in command line
-    for (size_t i = 0; i < command_line_.size() - 1; ++i) {
+    for (size_t i = 0; i + 1 < command_line_.size(); ++i) {
         if (command_line_[i] == "-name") {
             return command_line_[i + 1];
         }
@@ -205,7 +242,7 @@ std::optional<std::string> QemuProcess::get_vm_name() const {
 
 std::optional<AccelerationType> QemuProcess::get_acceleration_type() const {
     // Look for -accel parameter in command line
-    for (size_t i = 0; i < command_line_.size() - 1; ++i) {
+    for (size_t i = 0; i + 1 < command_line_.size(); ++i) {
         if (command_line_[i] == "-accel") {
             const auto& accel = command_line_[i + 1];
             if (accel == "kvm") return AccelerationType::KVM;
@@ -219,12 +256,100 @@ std::optional<AccelerationType> QemuProcess::get_acceleration_type() const {
 
 std::optional<std::string> QemuProcess::get_memory_size() const {
     // Look for -m parameter in command line
-    for (size_t i = 0; i < command_line_.size() - 1; ++i) {
+    for (size_t i = 0; i + 1 < command_line_.size(); ++i) {
         if (command_line_[i] == "-m") {
             return command_line_[i + 1];
         }
     }
     return {};
+}
+
+std::optional<std::string> QemuProcess::get_disk_image_from_cmdline() const {
+    for (size_t i = 0; i + 1 < command_line_.size(); ++i) {
+        // Legacy form: -hda <path>
+        if (command_line_[i] == "-hda") {
+            return command_line_[i + 1];
+        }
+
+        // Modern form: -drive file=<path>,format=qcow2,...
+        if (command_line_[i] == "-drive") {
+            const auto& spec = command_line_[i + 1];
+            const auto file_pos = spec.find("file=");
+            if (file_pos != std::string::npos) {
+                const auto value_start = file_pos + 5; // strlen("file=")
+                const auto value_end = spec.find(',', value_start);
+                return spec.substr(value_start, value_end == std::string::npos
+                                                    ? std::string::npos
+                                                    : value_end - value_start);
+            }
+        }
+    }
+    return {};
+}
+
+std::optional<PortNumber> QemuProcess::get_ssh_port_from_cmdline() const {
+    // Look for a host forwarding rule targeting the guest SSH port, e.g.
+    //   -netdev user,id=net0,hostfwd=tcp::2222-:22
+    for (size_t i = 0; i + 1 < command_line_.size(); ++i) {
+        if (command_line_[i] != "-netdev") {
+            continue;
+        }
+
+        const auto& spec = command_line_[i + 1];
+        const auto fwd_pos = spec.find("hostfwd=");
+        if (fwd_pos == std::string::npos) {
+            continue;
+        }
+
+        // Host port sits between the last ':' before '-' and the '-' itself.
+        const auto dash_pos = spec.find('-', fwd_pos);
+        if (dash_pos == std::string::npos) {
+            continue;
+        }
+
+        const auto colon_pos = spec.rfind(':', dash_pos);
+        if (colon_pos == std::string::npos || colon_pos + 1 >= dash_pos) {
+            continue;
+        }
+
+        // Only report forwards that actually reach the guest's SSH port.
+        const auto guest_sep = spec.find(':', dash_pos);
+        if (guest_sep == std::string::npos) {
+            continue;
+        }
+        const auto guest_end = spec.find(',', guest_sep);
+        const auto guest_port = spec.substr(guest_sep + 1,
+                                            guest_end == std::string::npos
+                                                ? std::string::npos
+                                                : guest_end - guest_sep - 1);
+        if (guest_port != "22") {
+            continue;
+        }
+
+        const auto host_port = spec.substr(colon_pos + 1, dash_pos - colon_pos - 1);
+        try {
+            const unsigned long parsed = std::stoul(host_port);
+            if (parsed > 0 && parsed <= 65535) {
+                return static_cast<PortNumber>(parsed);
+            }
+        } catch (const std::exception&) {
+            // Malformed rule: fall through and keep looking
+        }
+    }
+    return {};
+}
+
+bool QemuProcess::is_kvm_enabled() const {
+    if (std::find(command_line_.begin(), command_line_.end(), "-enable-kvm") !=
+        command_line_.end()) {
+        return true;
+    }
+    return get_acceleration_type() == AccelerationType::KVM;
+}
+
+bool QemuProcess::is_daemon_mode() const {
+    return std::find(command_line_.begin(), command_line_.end(), "-daemonize") !=
+           command_line_.end();
 }
 
 bool QemuProcess::is_qemu_command(const std::vector<std::string>& command_line) {
@@ -332,8 +457,8 @@ void QemuProcess::set_resource_usage(const ProcessResourceUsage& usage) {
     current_resource_usage_ = usage;
     
     // Add to history with timestamp
-    resource_usage_history_.emplace_back(
-        std::chrono::system_clock::now(), usage
+    resource_usage_history_.push_back(
+        ResourceSample{std::chrono::system_clock::now(), usage}
     );
     
     // Keep history limited to last 1000 entries

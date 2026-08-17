@@ -29,6 +29,16 @@ struct ProcessResourceUsage {
     double cpu_percent = 0.0;       // CPU usage percentage
     uint64_t io_read_bytes = 0;     // Total bytes read
     uint64_t io_write_bytes = 0;    // Total bytes written
+    uint64_t open_files = 0;        // Open file descriptors
+    uint64_t threads = 0;           // Thread count
+};
+
+/**
+ * A resource usage reading taken at a point in time
+ */
+struct ResourceSample {
+    std::chrono::system_clock::time_point timestamp;
+    ProcessResourceUsage usage;
 };
 
 /**
@@ -246,6 +256,12 @@ public:
     std::chrono::milliseconds get_current_runtime() const;
 
     /**
+     * Get elapsed run time (alias for get_current_runtime)
+     * @return Total time the process has spent running
+     */
+    std::chrono::milliseconds runtime() const { return get_current_runtime(); }
+
+    /**
      * Get process age (time since creation)
      * @return Process age
      */
@@ -368,7 +384,7 @@ public:
      * Get resource usage history
      * @return Historical resource usage data
      */
-    const std::vector<std::pair<std::chrono::system_clock::time_point, ProcessResourceUsage>>& 
+    const std::vector<ResourceSample>&
     resource_usage_history() const { return resource_usage_history_; }
 
     // ========== Command Line Analysis ==========
@@ -390,6 +406,36 @@ public:
      * @return Memory size string if found in -m parameter
      */
     std::optional<std::string> get_memory_size() const;
+
+    /**
+     * Extract memory size from command line (alias for get_memory_size)
+     * @return Memory size string if found in -m parameter
+     */
+    std::optional<std::string> get_memory_from_cmdline() const { return get_memory_size(); }
+
+    /**
+     * Extract the disk image path from the command line
+     * @return Path if found in -hda, or in the file= field of -drive
+     */
+    std::optional<std::string> get_disk_image_from_cmdline() const;
+
+    /**
+     * Extract the forwarded SSH port from the command line
+     * @return Host port if a -netdev hostfwd rule forwards to guest port 22
+     */
+    std::optional<PortNumber> get_ssh_port_from_cmdline() const;
+
+    /**
+     * Check whether KVM acceleration was requested
+     * @return true for -enable-kvm or -accel kvm
+     */
+    bool is_kvm_enabled() const;
+
+    /**
+     * Check whether the process was started detached
+     * @return true if -daemonize is present
+     */
+    bool is_daemon_mode() const;
 
     // ========== Status History ==========
 
@@ -484,7 +530,7 @@ private:
     
     // Resource tracking
     ProcessResourceUsage current_resource_usage_;
-    std::vector<std::pair<std::chrono::system_clock::time_point, ProcessResourceUsage>> resource_usage_history_;
+    std::vector<ResourceSample> resource_usage_history_;
 };
 
 } // namespace scratchpad

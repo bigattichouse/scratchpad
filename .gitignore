@@ -7,5 +7,6 @@ cpp/build/
 node_modules/
 *.log
 
-# Binary that build_and_test.sh copies to the project root
+# Built CLI, copied out of the build tree by build_and_test.sh
 /scratchpad
+cpp/scratchpad

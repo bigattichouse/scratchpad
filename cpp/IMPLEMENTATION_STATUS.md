@@ -1,11 +1,12 @@
 # C++ Implementation Status
 
 > **Current state (Aug 2026):** the library, CLI and examples build clean on
-> GCC 13.3 / Ubuntu 24.04; domain tests pass 66/66; most of the rest of the test
-> suite does not compile. See **Phase 6** at the end of this document — it is
-> the accurate summary. Phases 2–5 below are kept as a historical record and
-> contain claims that later proved wrong, because they were measured against a
-> build configuration that never compiled the library.
+> GCC 13.3 / Ubuntu 24.04; 86 domain tests pass (`test_vm_domain` 66/66,
+> `test_process_domain` 20/20); the remaining test targets do not compile. See
+> **Phase 6** and **Phase 6b** at the end of this document — they are the
+> accurate summary. Phases 2–5 below are kept as a historical record and contain
+> claims that later proved wrong, because they were measured against a build
+> configuration that never compiled the library.
 
 ## Overview
 This document tracks the implementation progress of the C++ scratchpad VM management system, converted from the Node.js version with Domain-Driven Design architecture.
@@ -442,13 +443,52 @@ tests that relied on the shortcut go through `Starting`.
   on GCC 13.3 / Ubuntu 24.04 ✅
 - **`build_and_test.sh`**: passes end to end, including CLI smoke tests ✅
 - **Domain Tests**: 66/66 passing, now linked against the real library ✅
-- **Test suite**: `test_vm_domain` builds; the other nine targets do not — they
-  assert against methods never implemented. See `README.md` ⏳
 
-**Outstanding**:
-- Application-layer and infrastructure test targets need features implemented or
-  tests pruned
-- gmock helpers in `tests/utils/` need a virtual seam in the infrastructure
-  layer before they can be reinstated
+### ✅ Phase 6b: QemuProcess Domain Completion (COMPLETED - Aug 17, 2026)
+
+`test_process_domain` was the one failing target whose gap was genuinely just
+unfinished work rather than undone design. The command-line parsing pattern
+already existed (`get_vm_name`, `get_acceleration_type`, `get_memory_size` each
+scan `command_line_` for a flag); the tests wanted three more in the same shape
+plus some renamed accessors.
+
+- Added `runtime()` and `get_memory_from_cmdline()` as aliases for the existing
+  `get_current_runtime()` / `get_memory_size()`
+- Added `get_disk_image_from_cmdline()` (`-hda`, and `file=` within `-drive`),
+  `get_ssh_port_from_cmdline()` (parses `hostfwd=tcp::N-:22`), `is_kvm_enabled()`
+  and `is_daemon_mode()`
+- Added `ProcessResourceUsage::open_files` / `::threads`
+- Replaced the `pair<time_point, ProcessResourceUsage>` usage history with a
+  named `ResourceSample { timestamp, usage }`
+- Fixed `size_t` underflow in the existing parsers (`size() - 1` on an empty
+  command line) — latent UB, not reachable via the constructor's validation but
+  wrong regardless
+- `last_status_change_` is now initialised at construction; it previously
+  reported the epoch for a freshly built process
+- `set_exit_code()` now accepts a Running process. Reaping yields the exit code
+  *before* the caller marks the process Exited; requiring Exited first forced a
+  window where the status was terminal but the code unset
+- `is_healthy()` now accounts for resource pressure: CPU at or above 90%, or
+  RSS above 2x the VM's configured `-m` value. Measured against the command
+  line rather than a fixed ceiling so the threshold scales with the guest
+
+Two test bugs were corrected rather than accommodated: a negative-pid case that
+cannot fail (`ProcessId` is `uint32_t`, so `-1` wraps to a valid value), and a
+loop restarting an Exited process 100 times (Exited is correctly terminal — a
+QEMU process does not restart, a new one is created).
+
+**Result**: `test_process_domain` 20/20. Suite total 86 passing.
+
+**Outstanding** — the remaining test targets, triaged in `tests/README.md`:
+- **Undesigned subsystems** (`test_communication_domain`,
+  `test_config_and_errors`): reference `ConnectionQuality`, `ErrorTracker`,
+  `ErrorSeverity`, `recovery_suggestions` and similar. `spec/design.md` asks for
+  the capability in one line and never fixes a shape, so making these pass is
+  design work, and the tests would become the spec by default
+- **Retired manager API** (`test_resource_manager`, `test_image_manager`): part
+  renames of methods that exist, part quota/alerting features that appear
+  nowhere in `spec/design.md`. Deleting that cluster is a legitimate outcome
+- **Unworkable mocks** (`test_vm_manager`, `test_qemu_adapter`,
+  `test_ssh_client`): need a virtual seam in the infrastructure layer first
 - No CI. A GCC/Clang matrix would have caught all of the above at the commit
   that introduced it
