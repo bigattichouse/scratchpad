@@ -6,3 +6,6 @@ package.json
 cpp/build/
 node_modules/
 *.log
+
+# Binary that build_and_test.sh copies to the project root
+/scratchpad
