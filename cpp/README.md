@@ -56,17 +56,19 @@ work at all.
 expected artifacts exist, smoke-tests the CLI, then builds and runs the green
 test targets.
 
-| Job | Gates the build? |
-|---|---|
-| gcc-13, clang-18 (ubuntu-24.04) | yes |
-| gcc-14 (ubuntu-24.04) | no — not yet run green against this tree |
-| gcc-15 (`gcc:15` container) | no — the toolchain from the original bug report |
-| Node.js syntax check | yes |
+All jobs gate the build:
 
-The two non-blocking jobs report without failing the workflow. When one passes,
-promote it: clear `experimental: true` for gcc-14, or drop `continue-on-error`
-from the gcc-15 job. GCC 15 runs in a container because `ubuntu-26.04` runners
-are not available yet; move it to a runner when they are.
+| Job | Notes |
+|---|---|
+| gcc-13, gcc-14, clang-18 (ubuntu-24.04) | |
+| gcc-15 (`gcc:15` container) | the toolchain from the original bug report |
+| Node.js syntax check | |
+
+GCC 15 runs in a container because `ubuntu-26.04` runners are not available
+yet; move it to a runner when they are. Keep it in the matrix regardless of
+compiler coverage: it is the only job whose libcurl is built without SSH
+support, and it is what catches libssh being linked by accident rather than on
+purpose — a bug that was invisible on every Ubuntu toolchain.
 
 The CLI smoke test is not incidental — the binary constructs the whole service
 bundle at startup, so `scratchpad version` alone exercises VMManager,

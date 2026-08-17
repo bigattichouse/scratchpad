@@ -12,12 +12,11 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  # All three gate the build; each has been observed green against this tree.
   cpp:
     name: C++ (${{ matrix.compiler }})
     runs-on: ubuntu-24.04
-    continue-on-error: ${{ matrix.experimental }}
     strategy:
+      # Report every compiler's result; one failure should not mask the others.
       fail-fast: false
       matrix:
         include:
@@ -25,17 +24,14 @@ jobs:
             packages: g++-13
             cc: gcc-13
             cxx: g++-13
-            experimental: false
-          - compiler: clang-18
-            packages: clang-18
-            cc: clang-18
-            cxx: clang++-18
-            experimental: false
           - compiler: gcc-14
             packages: g++-14
             cc: gcc-14
             cxx: g++-14
-            experimental: false
+          - compiler: clang-18
+            packages: clang-18
+            cc: clang-18
+            cxx: clang++-18
 
     steps:
       - uses: actions/checkout@v5
@@ -111,14 +107,12 @@ jobs:
           ./build-tests/tests/unit/domain/test_process_domain
 
   # Ubuntu 26.04 runners are not available yet, so GCC 15 is exercised in a
-  # container instead. This is the toolchain the original bug report used.
-  #
-  # Non-blocking on purpose: it has never been run green here. Once it passes,
-  # delete continue-on-error so regressions actually fail the build.
+  # container instead. This is the toolchain from the original bug report, and
+  # it gates the build: it is the only job here whose curl is built without SSH
+  # support, so it is what stops libssh being linked by accident again.
   cpp-gcc15:
-    name: C++ (gcc-15, informational)
+    name: C++ (gcc-15)
     runs-on: ubuntu-latest
-    continue-on-error: true
     container: gcc:15
     steps:
       - uses: actions/checkout@v5

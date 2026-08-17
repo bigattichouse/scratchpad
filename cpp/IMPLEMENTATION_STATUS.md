@@ -503,11 +503,24 @@ exist, smoke-tests the CLI, then builds and runs `test_vm_domain` and
 wholesale, because the rest of the suite still does not compile; add targets to
 that list as they are restored.
 
-Blocking: gcc-13 and clang-18 on ubuntu-24.04, plus a Node.js syntax check.
-Non-blocking: gcc-14, and gcc-15 in a `gcc:15` container (the toolchain from
-the original report — `ubuntu-26.04` runners are not available yet). Both were
-left informational because neither has been observed green against this tree;
-promote them once they pass.
+All jobs gate the build: gcc-13, gcc-14 and clang-18 on ubuntu-24.04, gcc-15
+in a `gcc:15` container (the toolchain from the original report —
+`ubuntu-26.04` runners are not available yet), and a Node.js syntax check.
+
+**The first CI run immediately earned its keep.** gcc-15 failed to link
+`libscratchpad.so` with dozens of undefined `ssh_*` and `sftp_*` references —
+not a compiler incompatibility, but a latent build defect present on every
+toolchain. `cmake/dependencies.cmake` declared `add_library(ssh INTERFACE)` and
+linked it against `${LIBSSH_LIBRARIES}`, which pkg-config reports as the bare
+name `ssh`; CMake resolved that back to the target itself, so `-lssh` was never
+emitted and libssh was never linked. It went unnoticed because Ubuntu's
+`libcurl.so.4` is itself linked against `libssh.so.4` and satisfied the symbols
+transitively. Fixed by switching to `pkg_check_modules(... IMPORTED_TARGET ...)`
+and `PkgConfig::LIBSSH`.
+
+That is the reason to keep the gcc-15 job even once newer compilers are covered
+elsewhere: it is the only environment here whose curl lacks SSH support, and so
+the only one that catches this class of accidental transitive linkage.
 
 **Also noted, not fixed**: `package.json` is listed in `.gitignore`, so a fresh
 clone has no manifest and `npm install` cannot work for the Node
