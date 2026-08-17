@@ -55,13 +55,14 @@ std::string MemoryAmount::to_string() const {
     const uint64_t GB = MB * 1024;
     const uint64_t TB = GB * 1024;
     
-    if (bytes >= TB && bytes % TB == 0) {
+    // Largest unit that fits; see DiskSize::to_string() below.
+    if (bytes >= TB) {
         return std::to_string(bytes / TB) + "T";
-    } else if (bytes >= GB && bytes % GB == 0) {
+    } else if (bytes >= GB) {
         return std::to_string(bytes / GB) + "G";
-    } else if (bytes >= MB && bytes % MB == 0) {
+    } else if (bytes >= MB) {
         return std::to_string(bytes / MB) + "M";
-    } else if (bytes >= KB && bytes % KB == 0) {
+    } else if (bytes >= KB) {
         return std::to_string(bytes / KB) + "K";
     } else {
         return std::to_string(bytes) + "B";
@@ -117,17 +118,46 @@ std::string DiskSize::to_string() const {
     const uint64_t GB = MB * 1024;
     const uint64_t TB = GB * 1024;
     
-    if (bytes >= TB && bytes % TB == 0) {
+    // Largest unit that fits. Not requiring exact divisibility: sizes such as a
+    // 2469606195-byte cloud image would otherwise print as raw bytes.
+    if (bytes >= TB) {
         return std::to_string(bytes / TB) + "T";
-    } else if (bytes >= GB && bytes % GB == 0) {
+    } else if (bytes >= GB) {
         return std::to_string(bytes / GB) + "G";
-    } else if (bytes >= MB && bytes % MB == 0) {
+    } else if (bytes >= MB) {
         return std::to_string(bytes / MB) + "M";
-    } else if (bytes >= KB && bytes % KB == 0) {
+    } else if (bytes >= KB) {
         return std::to_string(bytes / KB) + "K";
     } else {
         return std::to_string(bytes) + "B";
     }
+}
+
+std::string image_type_to_string(ImageType type) {
+    switch (type) {
+        case ImageType::Ubuntu:              return "ubuntu";
+        case ImageType::Ubuntu2204:          return "ubuntu-22.04";
+        case ImageType::Alpine:              return "alpine";
+        case ImageType::Alpine317:           return "alpine-3.17";
+        case ImageType::Debian:              return "debian";
+        case ImageType::CentOS8:             return "centos-8";
+        case ImageType::WindowsServer2022:   return "windows-server-2022";
+    }
+    return "unknown";
+}
+
+ImageType image_type_from_string(const std::string& name) {
+    // Accept both the canonical names produced by image_type_to_string() and
+    // the bare family names users are likely to type.
+    if (name == "ubuntu")                              return ImageType::Ubuntu;
+    if (name == "ubuntu-22.04" || name == "ubuntu2204") return ImageType::Ubuntu2204;
+    if (name == "alpine")                              return ImageType::Alpine;
+    if (name == "alpine-3.17" || name == "alpine317")  return ImageType::Alpine317;
+    if (name == "debian")                              return ImageType::Debian;
+    if (name == "centos-8" || name == "centos8")       return ImageType::CentOS8;
+    if (name == "windows-server-2022")                 return ImageType::WindowsServer2022;
+
+    throw ValidationError("Unknown image name: " + name);
 }
 
 // ExecutionContext implementation

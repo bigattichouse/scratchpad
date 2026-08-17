@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <fstream>
 #include <algorithm>
+#include <cerrno>
 
 namespace scratchpad::infrastructure {
 
@@ -77,14 +78,29 @@ std::string QemuAdapter::detect_qemu_executable() {
             return executable;
         }
         
-        // Check if it's in PATH
-        std::string command = "which " + executable + " 2>/dev/null";
+        // Check if it's in PATH. Both streams are discarded: `which` prints the
+        // resolved path on stdout, which would otherwise leak into CLI output.
+        std::string command = "which " + executable + " >/dev/null 2>&1";
         if (std::system(command.c_str()) == 0) {
             return executable;
         }
     }
     
-    THROW_SYSTEM_ERROR(ErrorCode::QemuNotFound, "QEMU executable not found");
+    THROW_SYSTEM_ERROR(ErrorCode::QemuNotFound, "QEMU executable not found", 0);
+}
+
+bool QemuAdapter::is_qemu_available() {
+    try {
+        return !detect_qemu_executable().empty();
+    } catch (const ScratchpadError&) {
+        // detect_qemu_executable() throws when nothing is found; for a
+        // availability probe that is an answer, not an error.
+        return false;
+    }
+}
+
+QemuOptions QemuAdapter::build_options(const VMConfiguration& config) {
+    return QemuOptions::create_for_vm(config);
 }
 
 AccelerationType QemuAdapter::detect_best_acceleration() {
@@ -109,8 +125,8 @@ bool QemuAdapter::is_acceleration_available(AccelerationType accel_type) {
     switch (accel_type) {
         case AccelerationType::KVM:
             // Check for /dev/kvm on Linux
-            return std::filesystem::exists("/dev/kvm") && 
-                   std::filesystem::is_char_file("/dev/kvm");
+            return std::filesystem::exists("/dev/kvm") &&
+                   std::filesystem::is_character_file("/dev/kvm");
             
         case AccelerationType::HVF:
             // Check if running on macOS with HVF support
@@ -367,7 +383,7 @@ std::string QemuAdapter::create_overlay_disk(const std::string& base_image_path,
     int result = std::system(command.c_str());
     if (result != 0) {
         THROW_SYSTEM_ERROR(ErrorCode::FileSystemError,
-                          "Failed to create overlay disk: " + overlay_path);
+                          "Failed to create overlay disk: " + overlay_path, errno);
     }
     
     return overlay_path;
@@ -378,7 +394,7 @@ void QemuAdapter::remove_overlay_disk(const std::string& overlay_path) {
         std::filesystem::remove(overlay_path);
     } catch (const std::filesystem::filesystem_error& e) {
         THROW_SYSTEM_ERROR(ErrorCode::FileSystemError,
-                          "Failed to remove overlay disk: " + std::string(e.what()));
+                          "Failed to remove overlay disk: " + std::string(e.what()), errno);
     }
 }
 

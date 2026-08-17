@@ -55,8 +55,8 @@ public:
      */
     std::string get_string(const std::string& key, const std::string& default_value = {}) const {
         auto it = values_.find(key);
-        if (it != values_.end() && it->second.is_string()) {
-            return it->second.get<std::string>();
+        if (it != values_.end() && it.value().is_string()) {
+            return it.value().get<std::string>();
         }
         return default_value;
     }
@@ -69,8 +69,8 @@ public:
      */
     int get_int(const std::string& key, int default_value = 0) const {
         auto it = values_.find(key);
-        if (it != values_.end() && it->second.is_number_integer()) {
-            return it->second.get<int>();
+        if (it != values_.end() && it.value().is_number_integer()) {
+            return it.value().get<int>();
         }
         return default_value;
     }
@@ -83,8 +83,8 @@ public:
      */
     double get_double(const std::string& key, double default_value = 0.0) const {
         auto it = values_.find(key);
-        if (it != values_.end() && it->second.is_number()) {
-            return it->second.get<double>();
+        if (it != values_.end() && it.value().is_number()) {
+            return it.value().get<double>();
         }
         return default_value;
     }
@@ -97,8 +97,8 @@ public:
      */
     bool get_bool(const std::string& key, bool default_value = false) const {
         auto it = values_.find(key);
-        if (it != values_.end() && it->second.is_boolean()) {
-            return it->second.get<bool>();
+        if (it != values_.end() && it.value().is_boolean()) {
+            return it.value().get<bool>();
         }
         return default_value;
     }
@@ -110,9 +110,9 @@ public:
      */
     std::vector<std::string> get_string_array(const std::string& key) const {
         auto it = values_.find(key);
-        if (it != values_.end() && it->second.is_array()) {
+        if (it != values_.end() && it.value().is_array()) {
             std::vector<std::string> result;
-            for (const auto& item : it->second) {
+            for (const auto& item : it.value()) {
                 if (item.is_string()) {
                     result.push_back(item.get<std::string>());
                 }
@@ -194,8 +194,10 @@ public:
      */
     std::vector<std::string> get_all_keys() const {
         std::vector<std::string> keys;
-        for (const auto& [key, value] : values_) {
-            keys.push_back(key);
+        // nlohmann::json is not a pair-like range: iterating it yields values,
+        // so keys come from items() rather than a structured binding.
+        for (const auto& item : values_.items()) {
+            keys.push_back(item.key());
         }
         return keys;
     }

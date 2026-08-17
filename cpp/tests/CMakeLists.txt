@@ -7,9 +7,15 @@ include(GoogleTest)
 # Create test utilities library
 add_library(test_utils STATIC
     utils/test_helpers.cpp
-    utils/mock_qemu_adapter.cpp
-    utils/mock_ssh_client.cpp
     utils/temp_directory.cpp
+    # utils/mock_qemu_adapter.cpp
+    # utils/mock_ssh_client.cpp
+    #
+    # These mock the stub infrastructure headers that used to sit in
+    # include/scratchpad/infrastructure/, which no implementation ever matched.
+    # The real QemuAdapter/SSHClient are library-private and expose mostly
+    # static methods, so they cannot be mocked as written -- reintroducing them
+    # needs a virtual seam in the infrastructure layer first.
 )
 
 target_link_libraries(test_utils PUBLIC

@@ -10,8 +10,8 @@
 namespace scratchpad {
 
 VMManagerImpl::VMManagerImpl() 
-    : qemu_adapter_(std::make_unique<QemuAdapter>())
-    , ssh_client_(std::make_unique<SSHClient>())
+    : qemu_adapter_(std::make_unique<infrastructure::QemuAdapter>())
+    , ssh_client_(std::make_unique<infrastructure::SSHClient>())
     , logger_(Logger::instance()) {
     
     logger_.info("Initializing VM Manager");
@@ -549,6 +549,7 @@ void VMManagerImpl::notify_status_change(const VMId& vm_id, VMStatus old_status,
 
 VMConfiguration VMManagerImpl::build_vm_configuration(const CreateParams& params) {
     return VMConfiguration::create_for_linux(
+        params.vm_id,
         params.image_name,
         params.memory,
         params.disk_size,

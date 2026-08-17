@@ -11,6 +11,7 @@
 #include <service_factory.hpp>
 
 #include <iostream>
+#include <fstream>
 #include <vector>
 #include <future>
 #include <thread>
@@ -21,18 +22,21 @@ using namespace scratchpad;
 
 class ProgressMonitor {
 public:
-    void on_vm_status_change(const VMId& vm_id, VMStatus old_status, VMStatus new_status) {
+    void on_vm_status_change(const VMId& vm_id, VMStatus new_status, const std::string& message) {
         std::cout << "[VM " << vm_id.value().substr(0, 8) << "...] "
-                  << "Status: " << static_cast<int>(old_status) 
-                  << " -> " << static_cast<int>(new_status) << std::endl;
+                  << "Status: " << static_cast<int>(new_status);
+        if (!message.empty()) {
+            std::cout << " (" << message << ")";
+        }
+        std::cout << std::endl;
     }
-    
+
     void on_image_progress(const std::string& image_name, const ProgressInfo& info) {
-        if (info.percentage >= 0) {
-            std::cout << "[IMG " << image_name << "] " 
-                      << info.percentage << "% - " << info.message << std::endl;
+        if (info.progress_percent >= 0) {
+            std::cout << "[IMG " << image_name << "] "
+                      << info.progress_percent << "% - " << info.status_message << std::endl;
         } else {
-            std::cout << "[IMG " << image_name << "] " << info.message << std::endl;
+            std::cout << "[IMG " << image_name << "] " << info.status_message << std::endl;
         }
     }
     
@@ -56,8 +60,8 @@ int main() {
         
         // Set up progress callbacks
         vm_manager.set_status_callback(
-            [&monitor](const VMId& vm_id, VMStatus old_status, VMStatus new_status) {
-                monitor.on_vm_status_change(vm_id, old_status, new_status);
+            [&monitor](const VMId& vm_id, VMStatus new_status, const std::string& message) {
+                monitor.on_vm_status_change(vm_id, new_status, message);
             });
         
         image_manager.set_progress_callback(
@@ -106,7 +110,7 @@ int main() {
         const int num_vms = 3;
         
         for (int i = 0; i < num_vms; ++i) {
-            CreateParams params;
+            VMManager::CreateParams params;
             params.image_name = "ubuntu-22.04";
             params.memory = MemoryAmount::from_string("512M");
             params.disk_size = DiskSize::from_string("3G");
@@ -154,7 +158,7 @@ int main() {
         std::vector<std::future<CommandResult>> command_futures;
         
         for (size_t i = 0; i < vm_ids.size(); ++i) {
-            ExecuteParams params;
+            VMManager::ExecuteParams params;
             params.command = "echo 'Hello from VM " + std::to_string(i + 1) + "' && "
                            "hostname && "
                            "uptime";
@@ -177,7 +181,7 @@ int main() {
         std::cout << "  Running VMs: " << usage.running_vms << std::endl;
         std::cout << "  Allocated memory: " << usage.allocated_memory.to_string() << std::endl;
         std::cout << "  Allocated CPUs: " << usage.allocated_cpu_cores << std::endl;
-        std::cout << "  Allocated ports: " << usage.allocated_ports << std::endl;
+        std::cout << "  Allocated ports: " << usage.allocated_ports.size() << std::endl;
         
         // Test concurrent file operations
         std::cout << "\n6. Testing concurrent file operations..." << std::endl;

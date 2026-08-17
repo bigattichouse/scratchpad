@@ -59,9 +59,11 @@ public:
     explicit SSHConnection(const SSHCredentials& credentials);
 
     /**
-     * Destructor - automatically disconnects if connected
+     * Destructor - automatically disconnects if connected.
+     * Virtual: this is an abstract base and implementations such as
+     * SSHClientImpl are owned and deleted through SSHConnection pointers.
      */
-    ~SSHConnection();
+    virtual ~SSHConnection();
 
     // Non-copyable, movable
     SSHConnection(const SSHConnection&) = delete;

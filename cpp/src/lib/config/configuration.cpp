@@ -177,8 +177,9 @@ bool Configuration::validate() const {
             if (!combined_errors.empty()) combined_errors += "; ";
             combined_errors += error;
         }
-        THROW_CONFIG_ERROR(ErrorCode::ConfigurationError, 
-                          "Configuration validation failed: " + combined_errors);
+        THROW_CONFIG_ERROR(ErrorCode::ConfigurationError,
+                          "Configuration validation failed: " + combined_errors,
+                          "");  // whole-configuration failure, not one key
     }
     
     return true;

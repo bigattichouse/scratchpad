@@ -24,18 +24,15 @@ struct VMInfo {
     std::optional<std::chrono::system_clock::time_point> started_at;
 };
 
-// Forward declarations
-class VMLifecycleService;
-class VMHealthService;
-class SSHService;
-class ResourceManager;
-
 /**
  * Main interface for virtual machine management
- * 
+ *
  * This class provides the primary API for creating, managing, and interacting
- * with virtual machines. It encapsulates all VM lifecycle operations and
- * provides both synchronous and asynchronous interfaces.
+ * with virtual machines. It encapsulates all VM lifecycle operations.
+ *
+ * Like ImageManager and ResourceManager this is an abstract interface; obtain
+ * an instance via ServiceFactory::create_vm_manager(), which returns the
+ * VMManagerImpl defined in the library's application layer.
  */
 class VMManager {
 public:
@@ -48,8 +45,7 @@ public:
         ResourceLimits default_limits{};
         bool enable_health_monitoring = true;
         std::chrono::milliseconds health_check_interval{30000};
-        
-        // Default constructor
+
         Options() = default;
     };
 
@@ -59,10 +55,10 @@ public:
     struct CreateParams {
         VMId vm_id;
         ImageType base_image;
-        std::string image_name; // For compatibility with implementation
+        std::string image_name;
         MemoryAmount memory = MemoryAmount::megabytes(512);
         DiskSize disk_size = DiskSize::gigabytes(10);
-        uint32_t cpu_cores = 1; // For compatibility with implementation
+        uint32_t cpu_cores = 1;
         DiskMode disk_mode = DiskMode::Ephemeral;
         std::optional<std::string> work_directory;
         NetworkConfiguration network_config{};
@@ -84,283 +80,124 @@ public:
     using StatusCallback = std::function<void(const VMId&, VMStatus, const std::string&)>;
 
 public:
-    /**
-     * Construct VMManager with default options
-     */
-    VMManager();
-    
-    /**
-     * Construct VMManager with specified options
-     */
-    explicit VMManager(const Options& options);
-    
-    /**
-     * Destructor - ensures clean shutdown of all VMs
-     */
-    virtual ~VMManager();
+    virtual ~VMManager() = default;
 
-    // Non-copyable, movable
+    // Non-copyable (implementations own running QEMU processes)
     VMManager(const VMManager&) = delete;
     VMManager& operator=(const VMManager&) = delete;
-    VMManager(VMManager&&) noexcept;
-    VMManager& operator=(VMManager&&) noexcept;
 
     // ========== VM Lifecycle Operations ==========
 
     /**
      * Create a new virtual machine
-     * @param params VM creation parameters
-     * @return VM identifier
+     * @return Identifier of the created VM
      * @throws VMError if creation fails
      */
-    virtual VMId create_vm(const CreateParams& params);
+    virtual VMId create_vm(const CreateParams& params) = 0;
+
+    /**
+     * Destroy a virtual machine and delete all its data
+     * @throws VMError if the VM doesn't exist
+     */
+    virtual void destroy_vm(const VMId& vm_id) = 0;
 
     /**
      * Start an existing virtual machine
-     * @param vm_id VM identifier
-     * @throws VMError if VM doesn't exist or start fails
+     * @throws VMError if the VM doesn't exist or fails to start
      */
-    virtual void start_vm(const VMId& vm_id);
-
-    /**
-     * Start VM asynchronously
-     * @param vm_id VM identifier
-     * @param callback Status update callback (optional)
-     * @return Future that completes when VM is started
-     */
-    std::future<void> start_vm_async(const VMId& vm_id, StatusCallback callback = {});
+    virtual void start_vm(const VMId& vm_id) = 0;
 
     /**
      * Stop a running virtual machine
-     * @param vm_id VM identifier
-     * @param force Force shutdown without graceful stop
-     * @throws VMError if VM doesn't exist or stop fails
+     * @throws VMError if the VM doesn't exist or the stop fails
      */
-    virtual void stop_vm(const VMId& vm_id, bool force = false);
-    
-    /**
-     * Stop a running virtual machine (implementation compatibility)
-     * @param vm_id VM identifier
-     * @throws VMError if VM doesn't exist or stop fails
-     */
-    virtual void stop_vm(const VMId& vm_id);
+    virtual void stop_vm(const VMId& vm_id) = 0;
 
     /**
-     * Stop VM asynchronously
-     * @param vm_id VM identifier
-     * @param force Force shutdown without graceful stop
-     * @param callback Status update callback (optional)
-     * @return Future that completes when VM is stopped
+     * Stop and start a virtual machine
+     * @throws VMError if the VM doesn't exist or the restart fails
      */
-    std::future<void> stop_vm_async(const VMId& vm_id, bool force = false, StatusCallback callback = {});
+    virtual void restart_vm(const VMId& vm_id) = 0;
+
+    // ========== VM Status and Information ==========
 
     /**
-     * Destroy a virtual machine (delete all data)
-     * @param vm_id VM identifier
-     * @throws VMError if VM doesn't exist or is still running
+     * Get the current status of a VM
+     * @throws VMError if the VM doesn't exist
      */
-    virtual void destroy_vm(const VMId& vm_id);
-
-    // ========== VM Communication ==========
+    virtual VMStatus get_vm_status(const VMId& vm_id) const = 0;
 
     /**
-     * Execute a command in the virtual machine
-     * @param vm_id VM identifier
-     * @param params Execution parameters
-     * @return Command execution result
-     * @throws VMError if VM is not running
-     * @throws SSHError if communication fails
+     * Get full information about a VM
+     * @throws VMError if the VM doesn't exist
      */
-    virtual CommandResult execute_command(const VMId& vm_id, const ExecuteParams& params);
+    virtual VMInfo get_vm_info(const VMId& vm_id) const = 0;
 
     /**
-     * Execute command asynchronously
-     * @param vm_id VM identifier
-     * @param params Execution parameters
-     * @return Future containing command result
+     * List the identifiers of all known VMs
      */
-    virtual std::future<CommandResult> execute_command_async(const VMId& vm_id, const ExecuteParams& params);
+    virtual std::vector<VMId> list_vms() const = 0;
 
     /**
-     * Get SSH connection for interactive use
-     * @param vm_id VM identifier
-     * @return SSH connection handle
-     * @throws VMError if VM is not running
-     * @throws SSHError if connection fails
+     * List full information for all known VMs
      */
-    std::unique_ptr<SSHConnection> connect_ssh(const VMId& vm_id);
+    virtual std::vector<VMInfo> list_vm_info() const = 0;
+
+    // ========== Command Execution ==========
+
+    /**
+     * Execute a command inside a VM over SSH
+     * @throws VMError if the VM isn't running or the command fails to start
+     */
+    virtual CommandResult execute_command(const VMId& vm_id, const ExecuteParams& params) = 0;
+
+    /**
+     * Execute a command without blocking
+     * @return Future holding the command result
+     */
+    virtual std::future<CommandResult> execute_command_async(const VMId& vm_id,
+                                                             const ExecuteParams& params) = 0;
 
     // ========== File Operations ==========
 
     /**
-     * Copy file from host to VM
-     * @param vm_id VM identifier
-     * @param params Copy parameters (source, destination, options)
-     * @throws VMError if VM is not running
-     * @throws SSHError if copy fails
+     * Copy a file from the host into a VM
+     * @throws VMError if the VM isn't running or the transfer fails
      */
-    virtual void copy_file_to_vm(const VMId& vm_id, const CopyParams& params);
+    virtual void copy_file_to_vm(const VMId& vm_id, const CopyParams& params) = 0;
 
     /**
-     * Copy file from VM to host
-     * @param vm_id VM identifier
-     * @param params Copy parameters (source, destination, options)
-     * @throws VMError if VM is not running
-     * @throws SSHError if copy fails
+     * Copy a file out of a VM onto the host
+     * @throws VMError if the VM isn't running or the transfer fails
      */
-    virtual void copy_file_from_vm(const VMId& vm_id, const CopyParams& params);
+    virtual void copy_file_from_vm(const VMId& vm_id, const CopyParams& params) = 0;
 
-    // ========== VM Information and Management ==========
+    // ========== VM Monitoring ==========
 
     /**
-     * List all virtual machines
-     * @param status_filter Optional status filter
-     * @return Vector of VM information
+     * Register a callback invoked whenever a VM changes status
      */
-    virtual std::vector<VirtualMachine> list_vms(std::optional<VMStatus> status_filter = {}) const;
+    virtual void set_status_callback(StatusCallback callback) = 0;
 
     /**
-     * List all VM IDs (implementation compatibility)
-     * @return Vector of VM identifiers
+     * Remove any registered status callback
      */
-    virtual std::vector<VMId> list_vms() const;
+    virtual void remove_status_callback() = 0;
+
+    // ========== Resource Management ==========
 
     /**
-     * Get detailed information about a specific VM
-     * @param vm_id VM identifier
-     * @return VM information
-     * @throws VMError if VM doesn't exist
+     * Get resources currently consumed across all managed VMs
      */
-    virtual VirtualMachine get_vm(const VMId& vm_id) const;
+    virtual ResourceUsage get_resource_usage() const = 0;
 
     /**
-     * Get VM information structure (implementation compatibility)
-     * @param vm_id VM identifier
-     * @return VM information structure
-     * @throws VMError if VM doesn't exist
+     * Get every port currently allocated to a managed VM
      */
-    virtual VMInfo get_vm_info(const VMId& vm_id) const;
+    virtual std::vector<PortNumber> get_allocated_ports() const = 0;
 
-    /**
-     * List all VM information structures (implementation compatibility)
-     * @return Vector of VM information structures
-     */
-    virtual std::vector<VMInfo> list_vm_info() const;
-
-    /**
-     * Check if VM exists
-     * @param vm_id VM identifier
-     * @return true if VM exists
-     */
-    bool vm_exists(const VMId& vm_id) const;
-
-    /**
-     * Get current status of VM
-     * @param vm_id VM identifier
-     * @return Current VM status
-     * @throws VMError if VM doesn't exist
-     */
-    VMStatus get_vm_status(const VMId& vm_id) const;
-
-    // ========== Health Monitoring ==========
-
-    /**
-     * Perform health check on specific VM
-     * @param vm_id VM identifier
-     * @return Health report
-     * @throws VMError if VM doesn't exist
-     */
-    HealthReport check_health(const VMId& vm_id) const;
-
-    /**
-     * Perform health check on all VMs
-     * @return Vector of health reports
-     */
-    std::vector<HealthReport> check_all_health() const;
-
-    /**
-     * Enable/disable automatic health monitoring
-     * @param enabled Enable health monitoring
-     */
-    void set_health_monitoring(bool enabled);
-
-    /**
-     * Set health monitoring interval
-     * @param interval Check interval
-     */
-    void set_health_check_interval(std::chrono::milliseconds interval);
-
-    // ========== Configuration and Utilities ==========
-
-    /**
-     * Update VM configuration (for stopped VMs)
-     * @param vm_id VM identifier
-     * @param config New configuration
-     * @throws VMError if VM is running or doesn't exist
-     */
-    void update_vm_config(const VMId& vm_id, const VMConfiguration& config);
-
-    /**
-     * Get VM configuration
-     * @param vm_id VM identifier
-     * @return VM configuration
-     * @throws VMError if VM doesn't exist
-     */
-    VMConfiguration get_vm_config(const VMId& vm_id) const;
-
-    /**
-     * Clean up crashed or orphaned VMs
-     * @return Number of VMs cleaned up
-     */
-    size_t cleanup_crashed_vms();
-
-    /**
-     * Get system resource usage
-     * @return Current resource usage
-     */
-    virtual ResourceUsage get_resource_usage() const;
-
-    /**
-     * Get system limits and capabilities
-     * @return System limits
-     */
-    SystemLimits get_system_limits() const;
-
-    /**
-     * Get allocated ports (implementation compatibility)
-     * @return Vector of allocated port numbers
-     */
-    virtual std::vector<PortNumber> get_allocated_ports() const;
-
-    // ========== Event Handling ==========
-
-    /**
-     * Register callback for VM status changes
-     * @param callback Function to call on status changes
-     * @return Callback ID for later removal
-     */
-    size_t register_status_callback(StatusCallback callback);
-
-    /**
-     * Unregister status callback
-     * @param callback_id ID returned by register_status_callback
-     */
-    void unregister_status_callback(size_t callback_id);
-
-    /**
-     * Set status callback (implementation compatibility)
-     * @param callback Status update callback
-     */
-    virtual void set_status_callback(StatusCallback callback);
-
-    /**
-     * Remove status callback (implementation compatibility)
-     */
-    virtual void remove_status_callback();
-
-private:
-    class Impl;
-    std::unique_ptr<Impl> impl_;
+protected:
+    VMManager() = default;
 };
 
 } // namespace scratchpad

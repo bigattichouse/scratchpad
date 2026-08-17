@@ -1,10 +1,15 @@
 #pragma once
 
+#include "scratchpad/domain/vm/vm_id.hpp"
+
 #include <string>
 #include <vector>
+#include <map>
 #include <memory>
 #include <chrono>
+#include <compare>
 #include <cstdint>
+#include <functional>
 #include <optional>
 
 namespace scratchpad {
@@ -17,8 +22,8 @@ class PreparedImage;
 class QemuProcess;
 class SSHConnection;
 
-// VMId forward declaration - include full definition when needed
-class VMId;
+// VMId is defined in domain/vm/vm_id.hpp, included above: the resource types
+// below store it by value and so need the complete type, not a declaration.
 using ProcessId = uint32_t;
 using PreparedImageId = std::string;
 using PortNumber = uint16_t;
@@ -38,6 +43,12 @@ struct MemoryAmount {
     // Common constructors
     static MemoryAmount megabytes(uint64_t mb) { return {mb * 1024 * 1024}; }
     static MemoryAmount gigabytes(uint64_t gb) { return {gb * 1024 * 1024 * 1024}; }
+
+    MemoryAmount& operator+=(const MemoryAmount& other) { bytes += other.bytes; return *this; }
+    MemoryAmount& operator-=(const MemoryAmount& other) { bytes -= other.bytes; return *this; }
+    friend MemoryAmount operator+(MemoryAmount a, const MemoryAmount& b) { return a += b; }
+    friend bool operator==(const MemoryAmount& a, const MemoryAmount& b) { return a.bytes == b.bytes; }
+    friend auto operator<=>(const MemoryAmount& a, const MemoryAmount& b) { return a.bytes <=> b.bytes; }
 };
 
 struct DiskSize {
@@ -54,6 +65,12 @@ struct DiskSize {
     // Common constructors
     static DiskSize megabytes(uint64_t mb) { return {mb * 1024 * 1024}; }
     static DiskSize gigabytes(uint64_t gb) { return {gb * 1024 * 1024 * 1024}; }
+
+    DiskSize& operator+=(const DiskSize& other) { bytes += other.bytes; return *this; }
+    DiskSize& operator-=(const DiskSize& other) { bytes -= other.bytes; return *this; }
+    friend DiskSize operator+(DiskSize a, const DiskSize& b) { return a += b; }
+    friend bool operator==(const DiskSize& a, const DiskSize& b) { return a.bytes == b.bytes; }
+    friend auto operator<=>(const DiskSize& a, const DiskSize& b) { return a.bytes <=> b.bytes; }
 };
 
 // Port range for resource allocation
@@ -106,6 +123,17 @@ enum class ImageType {
     WindowsServer2022
 };
 
+/**
+ * Human-readable name for an image type, e.g. "ubuntu-22.04"
+ */
+std::string image_type_to_string(ImageType type);
+
+/**
+ * Parse an image name back to its type
+ * @throws ValidationError if the name is not recognised
+ */
+ImageType image_type_from_string(const std::string& name);
+
 // Command execution results
 struct CommandResult {
     int exit_code;
@@ -120,7 +148,7 @@ struct CommandResult {
 
 // Network configuration
 struct NetworkConfiguration {
-    PortNumber ssh_port;
+    PortNumber ssh_port = 0;
     std::optional<PortNumber> vnc_port;
     bool enable_port_forwarding = true;
 };
@@ -144,12 +172,18 @@ struct ResourceUsage {
     uint64_t network_tx_bytes = 0;
     uint32_t active_processes = 0;
     std::vector<PortNumber> allocated_ports;
-    
-    // Implementation compatibility fields
+
     uint32_t running_vms = 0;
     uint32_t total_vms = 0;
-    uint64_t allocated_memory = 0;
-    uint64_t allocated_disk = 0;
+    // Per-VM activity counters, reported by VMManager::get_vm_info()
+    uint64_t commands_executed = 0;
+    uint64_t files_transferred = 0;
+    std::chrono::milliseconds uptime{0};
+    // Sized quantities, not raw byte counts: callers format these via
+    // to_string() and compare them against ResourceLimits, which are also
+    // MemoryAmount/DiskSize.
+    MemoryAmount allocated_memory;
+    DiskSize allocated_disk;
     uint32_t allocated_cpu_cores = 0;
 };
 
@@ -259,26 +293,74 @@ struct MemoryUsage {
     size_t total_bytes = 0;
     double usage_percent = 0.0;
     std::vector<std::string> top_consumers;
+
+    // Tracking for explicitly managed allocations (ResourceManager::allocate_memory)
+    size_t total_allocated = 0;
+    std::map<std::string, size_t> allocations_by_purpose;
 };
 
-enum class ResourceEvent {
+enum class ResourceEventType {
     Allocated,
     Deallocated,
     LimitExceeded,
     SystemLow,
-    SystemCritical
+    SystemCritical,
+    MemoryThresholdExceeded,
+    DiskThresholdExceeded,
+    CPUThresholdExceeded
 };
 
-using ResourceCallback = std::function<void(ResourceEvent event, const std::string& details)>;
+struct ResourceEvent {
+    ResourceEventType type = ResourceEventType::Allocated;
+    std::string message;
+    ResourceUsage current_usage;
+};
+
+using ResourceCallback = std::function<void(const ResourceEvent& event)>;
+
+/**
+ * Context a command is executed under: timeout, working directory and
+ * environment. Defined here rather than in command_execution.hpp because both
+ * the domain layer (CommandExecution) and the infrastructure layer (SSHClient)
+ * take it by reference. Implemented in types_impl.cpp.
+ */
+struct ExecutionContext {
+    std::chrono::milliseconds timeout{300000}; // 5 minutes
+    bool capture_output = true;
+    std::optional<std::string> working_directory;
+    std::map<std::string, std::string> environment_vars;
+
+    static ExecutionContext create_default();
+    static ExecutionContext create_with_timeout(std::chrono::milliseconds timeout);
+    static ExecutionContext create_with_directory(const std::string& working_dir);
+    static ExecutionContext create_with_environment(
+        const std::map<std::string, std::string>& env_vars);
+
+    /**
+     * @return true if the timeout is positive, the working directory (when set)
+     *         is absolute, and no environment variable name is empty
+     */
+    bool validate() const;
+
+    void add_environment_variable(const std::string& name, const std::string& value);
+    void remove_environment_variable(const std::string& name);
+    std::optional<std::string> get_environment_variable(const std::string& name) const;
+};
 
 // SSH credentials and configuration
 struct SSHCredentials {
     std::string username;
     std::string private_key_path;
     std::string public_key_path;
-    PortNumber port;
+    PortNumber port = 22;
     std::chrono::milliseconds timeout{30000};
-    
+
+    /**
+     * @return true if username and private key are set, the port is in range
+     *         and the timeout is positive
+     */
+    bool validate() const;
+
     // Factory methods
     static SSHCredentials create_with_key_files(
         const std::string& username,

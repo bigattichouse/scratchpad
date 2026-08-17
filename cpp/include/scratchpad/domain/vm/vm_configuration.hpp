@@ -350,13 +350,16 @@ public:
 
     /**
      * Create Linux configuration with custom specifications
-     * @param image_name Base image name/type
+     * @param vm_id Identifier for the VM being configured
+     * @param image_name Base image name, as accepted by image_type_from_string()
      * @param memory Memory allocation
      * @param disk_size Disk size allocation
      * @param cpu_cores Number of CPU cores
      * @return Linux configuration
+     * @throws ValidationError if image_name is not a known image
      */
-    static VMConfiguration create_for_linux(const std::string& image_name, 
+    static VMConfiguration create_for_linux(const VMId& vm_id,
+                                           const std::string& image_name,
                                            const MemoryAmount& memory,
                                            const DiskSize& disk_size,
                                            uint32_t cpu_cores);

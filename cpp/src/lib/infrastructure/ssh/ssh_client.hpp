@@ -1,7 +1,9 @@
 #pragma once
 
-#include "domain/communication/ssh_connection.hpp"
-#include "domain/communication/command_execution.hpp"
+#include "scratchpad/domain/communication/ssh_connection.hpp"
+#include "scratchpad/domain/communication/command_execution.hpp"
+// For VMManager::ExecuteParams, which execute_command() below accepts.
+#include "scratchpad/vm_manager.hpp"
 #include <memory>
 #include <string>
 
@@ -103,6 +105,35 @@ public:
      * @return true if connection successful
      */
     static bool test_connection(const SSHCredentials& credentials);
+
+    // ========== Operations over an established connection ==========
+
+    /**
+     * Run a command on an existing connection
+     * @param connection Connection created by create_connection()
+     * @param params Command, working directory, environment and timeout
+     * @return Command result
+     * @throws SSHError if the connection is not an established
+     *         ExtendedSSHConnection or the command fails
+     */
+    CommandResult execute_command(SSHConnection& connection,
+                                  const VMManager::ExecuteParams& params);
+
+    /**
+     * Copy a local file to the remote host over SFTP
+     * @throws SSHError if the transfer fails
+     */
+    void copy_file_to_remote(SSHConnection& connection,
+                             const std::string& source,
+                             const std::string& destination);
+
+    /**
+     * Copy a remote file to the local host over SFTP
+     * @throws SSHError if the transfer fails
+     */
+    void copy_file_from_remote(SSHConnection& connection,
+                               const std::string& source,
+                               const std::string& destination);
 };
 
 /**
@@ -110,7 +141,8 @@ public:
  */
 class ExtendedSSHConnection : public SSHConnection {
 public:
-    using SSHConnection::SSHConnection;
+    explicit ExtendedSSHConnection(const SSHCredentials& credentials)
+        : SSHConnection(credentials) {}
 
     /**
      * Execute command with full context support
@@ -127,7 +159,20 @@ public:
      * @return Shell channel for interactive use
      * @throws SSHError if shell creation fails
      */
-    virtual std::unique_ptr<ssh_channel, void(*)(ssh_channel)> create_shell_channel() = 0;
+    // ssh_channel is a pointer typedef, so the element type is the struct.
+    virtual std::unique_ptr<ssh_channel_struct, void(*)(ssh_channel)> create_shell_channel() = 0;
+
+    /**
+     * Copy a local file to the remote host over SFTP
+     * @throws SSHError if the transfer fails
+     */
+    virtual void upload_file(const std::string& local_path, const std::string& remote_path) = 0;
+
+    /**
+     * Copy a remote file to the local host over SFTP
+     * @throws SSHError if the transfer fails
+     */
+    virtual void download_file(const std::string& remote_path, const std::string& local_path) = 0;
 };
 
 } // namespace scratchpad::infrastructure

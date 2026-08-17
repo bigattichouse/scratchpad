@@ -651,7 +651,7 @@ void ImageManagerImpl::report_progress(const std::string& image_name, const Prog
     std::lock_guard lock(callback_mutex_);
     if (progress_callback_) {
         try {
-            progress_callback_(image_name, info.bytes_downloaded, info.total_bytes, info.status_message);
+            progress_callback_(image_name, info);
         } catch (const std::exception& e) {
             logger_.error("Error in progress callback: {}", e.what());
         }

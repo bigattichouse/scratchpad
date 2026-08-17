@@ -255,6 +255,18 @@ VMConfiguration VMConfiguration::create_minimal(const VMId& vm_id, ImageType bas
     return config;
 }
 
+VMConfiguration VMConfiguration::create_for_linux(const VMId& vm_id,
+                                                  const std::string& image_name,
+                                                  const MemoryAmount& memory,
+                                                  const DiskSize& disk_size,
+                                                  uint32_t cpu_cores) {
+    VMConfiguration config(vm_id, image_type_from_string(image_name));
+    config.set_memory(memory);
+    config.set_disk_size(disk_size);
+    config.set_cpu_cores(cpu_cores);
+    return config;
+}
+
 VMConfiguration VMConfiguration::create_development(const VMId& vm_id, ImageType base_image) {
     VMConfiguration config(vm_id, base_image);
     config.set_memory(MemoryAmount::gigabytes(2));

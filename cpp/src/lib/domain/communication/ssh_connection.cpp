@@ -13,13 +13,10 @@ SSHConnection::SSHConnection(const SSHCredentials& credentials)
 }
 
 SSHConnection::~SSHConnection() {
-    if (status_ == ConnectionStatus::Connected) {
-        try {
-            disconnect();
-        } catch (...) {
-            // Ignore errors during destruction
-        }
-    }
+    // Deliberately does not call disconnect(): it is pure virtual, and by the
+    // time the base destructor runs the derived override is already gone, so
+    // the call would resolve to the pure declaration. Implementations
+    // disconnect in their own destructor.
 }
 
 void SSHConnection::set_status(ConnectionStatus new_status) {
@@ -247,48 +244,11 @@ ConnectionStatus SSHConnection::status_from_string(std::string_view status_str) 
     if (status_str == "failed")         return ConnectionStatus::Failed;
     
     THROW_SSH_ERROR(ErrorCode::InvalidArgument,
-                   "Unknown connection status: " + std::string(status_str));
+                   "Unknown connection status: " + std::string(status_str),
+                   "", 0);  // static string parsing: no connection in scope
 }
 
-SSHCredentials SSHCredentials::create_with_key_files(
-    const std::string& username,
-    const std::string& private_key_path,
-    const std::string& public_key_path,
-    PortNumber port,
-    std::chrono::milliseconds timeout) {
-    
-    SSHCredentials creds;
-    creds.username = username;
-    creds.private_key_path = private_key_path;
-    creds.public_key_path = public_key_path;
-    creds.port = port;
-    creds.timeout = timeout;
-    
-    return creds;
-}
-
-SSHCredentials SSHCredentials::create_default(
-    const std::string& username,
-    PortNumber port) {
-    
-    // Use default SSH key paths
-    const char* home = std::getenv("HOME");
-    std::string home_dir = home ? home : "/tmp";
-    
-    return create_with_key_files(
-        username,
-        home_dir + "/.scratchpad/keys/id_rsa",
-        home_dir + "/.scratchpad/keys/id_rsa.pub",
-        port,
-        std::chrono::milliseconds(30000)
-    );
-}
-
-bool SSHCredentials::validate() const {
-    return !username.empty() && 
-           !private_key_path.empty() && 
-           port > 0 && port <= 65535 && 
-           timeout > std::chrono::milliseconds::zero();
-}
+// SSHCredentials members are defined in types_impl.cpp, alongside the other
+// shared value types from scratchpad/types.hpp.
 
 } // namespace scratchpad

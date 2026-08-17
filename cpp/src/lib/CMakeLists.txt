@@ -40,20 +40,21 @@ set(SCRATCHPAD_LIB_HEADERS
     ${CMAKE_CURRENT_SOURCE_DIR}/../../include/scratchpad/types.hpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../../include/scratchpad/errors.hpp
     
-    # Domain headers (private)
-    domain/vm/virtual_machine.hpp
-    domain/vm/vm_configuration.hpp
-    domain/vm/vm_id.hpp
-    domain/process/qemu_process.hpp
-    domain/communication/ssh_connection.hpp
-    domain/communication/command_execution.hpp
-    
-    # Infrastructure headers (private)
+    # Domain and configuration headers live in the include/ tree; they are
+    # listed above only where they are part of the public API.
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../include/scratchpad/domain/vm/virtual_machine.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../include/scratchpad/domain/vm/vm_configuration.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../include/scratchpad/domain/vm/vm_id.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../include/scratchpad/domain/process/qemu_process.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../include/scratchpad/domain/communication/ssh_connection.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../include/scratchpad/domain/communication/command_execution.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../include/scratchpad/config/configuration.hpp
+
+    # Infrastructure headers (private to the library)
     infrastructure/qemu/qemu_adapter.hpp
     infrastructure/ssh/ssh_client.hpp
-    
+
     # Core headers (private)
-    config/configuration.hpp
     logging/logger.hpp
     
     # Application service headers (private)
@@ -67,22 +68,30 @@ set(SCRATCHPAD_LIB_HEADERS
 add_library(scratchpad SHARED ${SCRATCHPAD_LIB_SOURCES})
 add_library(scratchpad_static STATIC ${SCRATCHPAD_LIB_SOURCES})
 
-# Set library properties
+# Set library properties.
+# Output into <build>/lib to match build_and_test.sh and the README, which look
+# for lib/libscratchpad.* alongside bin/scratchpad.
 set_target_properties(scratchpad PROPERTIES
     VERSION ${PROJECT_VERSION}
     SOVERSION ${PROJECT_VERSION_MAJOR}
     OUTPUT_NAME scratchpad
+    LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib
     PUBLIC_HEADER "${CMAKE_CURRENT_SOURCE_DIR}/../../include/scratchpad/vm_manager.hpp;${CMAKE_CURRENT_SOURCE_DIR}/../../include/scratchpad/image_manager.hpp;${CMAKE_CURRENT_SOURCE_DIR}/../../include/scratchpad/resource_manager.hpp;${CMAKE_CURRENT_SOURCE_DIR}/../../include/scratchpad/types.hpp;${CMAKE_CURRENT_SOURCE_DIR}/../../include/scratchpad/errors.hpp"
 )
 
 set_target_properties(scratchpad_static PROPERTIES
     OUTPUT_NAME scratchpad
+    ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib
     PUBLIC_HEADER "${CMAKE_CURRENT_SOURCE_DIR}/../../include/scratchpad/vm_manager.hpp;${CMAKE_CURRENT_SOURCE_DIR}/../../include/scratchpad/image_manager.hpp;${CMAKE_CURRENT_SOURCE_DIR}/../../include/scratchpad/resource_manager.hpp;${CMAKE_CURRENT_SOURCE_DIR}/../../include/scratchpad/types.hpp;${CMAKE_CURRENT_SOURCE_DIR}/../../include/scratchpad/errors.hpp"
 )
 
-# Link dependencies
-target_link_libraries(scratchpad PRIVATE scratchpad_deps)
-target_link_libraries(scratchpad_static PRIVATE scratchpad_deps)
+# Link dependencies.
+# Wrapped in BUILD_INTERFACE because scratchpad_deps aggregates FetchContent
+# targets (fmt, spdlog, CLI11, nlohmann_json) that are not installed. A static
+# library records even PRIVATE dependencies in its link interface, so without
+# this the targets leak into install(EXPORT) and generation fails.
+target_link_libraries(scratchpad PRIVATE $<BUILD_INTERFACE:scratchpad_deps>)
+target_link_libraries(scratchpad_static PRIVATE $<BUILD_INTERFACE:scratchpad_deps>)
 
 # Include directories
 target_include_directories(scratchpad

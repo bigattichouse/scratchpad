@@ -4,8 +4,11 @@
 #include "scratchpad/domain/vm/virtual_machine.hpp"
 #include "scratchpad/domain/process/qemu_process.hpp"
 #include "scratchpad/domain/communication/ssh_connection.hpp"
-#include "scratchpad/infrastructure/qemu/qemu_adapter.hpp"
-#include "scratchpad/infrastructure/ssh/ssh_client.hpp"
+// Infrastructure headers are library-private and live under src/lib, not in the
+// installed include/ tree; these are the ones qemu_adapter.cpp and
+// ssh_client.cpp actually implement.
+#include "../infrastructure/qemu/qemu_adapter.hpp"
+#include "../infrastructure/ssh/ssh_client.hpp"
 #include "../logging/logger.hpp"
 
 #include <memory>
@@ -28,10 +31,10 @@ public:
     void destroy_vm(const VMId& vm_id) override;
     void start_vm(const VMId& vm_id) override;
     void stop_vm(const VMId& vm_id) override;
-    void restart_vm(const VMId& vm_id);
+    void restart_vm(const VMId& vm_id) override;
 
     // VM Status and Information
-    VMStatus get_vm_status(const VMId& vm_id) const;
+    VMStatus get_vm_status(const VMId& vm_id) const override;
     VMInfo get_vm_info(const VMId& vm_id) const override;
     std::vector<VMId> list_vms() const override;
     std::vector<VMInfo> list_vm_info() const override;
@@ -96,8 +99,8 @@ private:
     mutable std::shared_mutex vms_mutex_;
     std::unordered_map<VMId, std::unique_ptr<VMState>> vms_;
     
-    std::unique_ptr<QemuAdapter> qemu_adapter_;
-    std::unique_ptr<SSHClient> ssh_client_;
+    std::unique_ptr<infrastructure::QemuAdapter> qemu_adapter_;
+    std::unique_ptr<infrastructure::SSHClient> ssh_client_;
     
     StatusCallback status_callback_;
     std::mutex callback_mutex_;

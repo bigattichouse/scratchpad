@@ -1,15 +1,23 @@
 #include "infrastructure/ssh/ssh_client.hpp"
 #include "scratchpad/errors.hpp"
 #include <libssh/libssh.h>
+#include <libssh/sftp.h>
+#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
+#include <thread>
+#include <vector>
 
 namespace scratchpad::infrastructure {
 
-class SSHClientImpl : public SSHConnection {
+namespace {
+constexpr size_t TRANSFER_BUFFER_SIZE = 64 * 1024;
+} // namespace
+
+class SSHClientImpl : public ExtendedSSHConnection {
 public:
     SSHClientImpl(const SSHCredentials& credentials)
-        : SSHConnection(credentials)
+        : ExtendedSSHConnection(credentials)
         , session_(nullptr)
         , channel_(nullptr) {
     }
@@ -67,7 +75,7 @@ public:
     }
     
     CommandResult execute_command(const std::string& command,
-                                 const ExecutionContext& context) {
+                                 const ExecutionContext& context) override {
         if (!is_connected()) {
             THROW_SSH_ERROR(ErrorCode::SSHConnectionFailed,
                            "Not connected to SSH server",
@@ -132,7 +140,7 @@ public:
         }
     }
     
-    std::unique_ptr<ssh_channel, void(*)(ssh_channel)> create_shell_channel() {
+    std::unique_ptr<ssh_channel_struct, void(*)(ssh_channel)> create_shell_channel() override {
         if (!is_connected()) {
             THROW_SSH_ERROR(ErrorCode::SSHConnectionFailed,
                            "Not connected to SSH server",
@@ -152,7 +160,9 @@ public:
             }
         };
         
-        std::unique_ptr<ssh_channel, void(*)(ssh_channel)> channel_ptr(channel, deleter);
+        // ssh_channel is itself a pointer typedef (ssh_channel_struct*), so the
+        // unique_ptr element type must be the struct, not the typedef.
+        std::unique_ptr<ssh_channel_struct, void(*)(ssh_channel)> channel_ptr(channel, deleter);
         
         // Open session channel
         int rc = ssh_channel_open_session(channel);
@@ -178,9 +188,115 @@ public:
     }
     
 private:
+    /**
+     * RAII wrapper around an SFTP subsystem session, which must be allocated
+     * and initialised per transfer and freed on every exit path.
+     */
+    class SftpSession {
+    public:
+        explicit SftpSession(SSHClientImpl& owner) {
+            if (!owner.is_connected()) {
+                owner.throw_ssh_error("Not connected to SSH server");
+            }
+
+            sftp_ = sftp_new(owner.session_);
+            if (!sftp_) {
+                owner.throw_ssh_error("Failed to allocate SFTP session");
+            }
+
+            if (sftp_init(sftp_) != SSH_OK) {
+                sftp_free(sftp_);
+                owner.throw_ssh_error("Failed to initialise SFTP session");
+            }
+        }
+
+        ~SftpSession() {
+            if (sftp_) {
+                sftp_free(sftp_);
+            }
+        }
+
+        SftpSession(const SftpSession&) = delete;
+        SftpSession& operator=(const SftpSession&) = delete;
+
+        sftp_session get() const { return sftp_; }
+
+    private:
+        sftp_session sftp_ = nullptr;
+    };
+
     ssh_session session_;
     ssh_channel channel_;
     
+    void upload_file(const std::string& local_path, const std::string& remote_path) override {
+        std::ifstream input(local_path, std::ios::binary);
+        if (!input) {
+            throw_ssh_error("Cannot open local file for reading: " + local_path);
+        }
+
+        SftpSession sftp(*this);
+
+        sftp_file remote = sftp_open(sftp.get(), remote_path.c_str(),
+                                     O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (!remote) {
+            throw_ssh_error("Cannot open remote file for writing: " + remote_path);
+        }
+
+        std::vector<char> buffer(TRANSFER_BUFFER_SIZE);
+        while (input) {
+            input.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+            const std::streamsize read_count = input.gcount();
+            if (read_count <= 0) {
+                break;
+            }
+
+            if (sftp_write(remote, buffer.data(), static_cast<size_t>(read_count)) !=
+                    static_cast<ssize_t>(read_count)) {
+                sftp_close(remote);
+                throw_ssh_error("Failed writing to remote file: " + remote_path);
+            }
+        }
+
+        sftp_close(remote);
+        update_last_activity();
+    }
+
+    void download_file(const std::string& remote_path, const std::string& local_path) override {
+        SftpSession sftp(*this);
+
+        sftp_file remote = sftp_open(sftp.get(), remote_path.c_str(), O_RDONLY, 0);
+        if (!remote) {
+            throw_ssh_error("Cannot open remote file for reading: " + remote_path);
+        }
+
+        std::ofstream output(local_path, std::ios::binary);
+        if (!output) {
+            sftp_close(remote);
+            throw_ssh_error("Cannot open local file for writing: " + local_path);
+        }
+
+        std::vector<char> buffer(TRANSFER_BUFFER_SIZE);
+        for (;;) {
+            const ssize_t read_count = sftp_read(remote, buffer.data(), buffer.size());
+            if (read_count == 0) {
+                break; // EOF
+            }
+            if (read_count < 0) {
+                sftp_close(remote);
+                throw_ssh_error("Failed reading remote file: " + remote_path);
+            }
+
+            output.write(buffer.data(), read_count);
+            if (!output) {
+                sftp_close(remote);
+                throw_ssh_error("Failed writing to local file: " + local_path);
+            }
+        }
+
+        sftp_close(remote);
+        update_last_activity();
+    }
+
     void configure_session() {
         const auto& creds = credentials();
         
@@ -359,6 +475,49 @@ std::unique_ptr<SSHConnection> SSHClient::create_connection(const SSHCredentials
     return std::make_unique<SSHClientImpl>(credentials);
 }
 
+namespace {
+
+/**
+ * Connections handed out by create_connection() are always
+ * ExtendedSSHConnection; this narrows back to that interface and turns a
+ * foreign implementation into a proper SSHError rather than a crash.
+ */
+ExtendedSSHConnection& as_extended(SSHConnection& connection) {
+    auto* extended = dynamic_cast<ExtendedSSHConnection*>(&connection);
+    if (!extended) {
+        THROW_SSH_ERROR(ErrorCode::SSHConnectionFailed,
+                       "Connection does not support command execution or file transfer",
+                       connection.credentials().username,
+                       connection.credentials().port);
+    }
+    return *extended;
+}
+
+} // namespace
+
+CommandResult SSHClient::execute_command(SSHConnection& connection,
+                                         const VMManager::ExecuteParams& params) {
+    ExecutionContext context;
+    context.timeout = params.timeout;
+    context.capture_output = params.capture_output;
+    context.working_directory = params.working_directory;
+    context.environment_vars = params.environment_vars;
+
+    return as_extended(connection).execute_command(params.command, context);
+}
+
+void SSHClient::copy_file_to_remote(SSHConnection& connection,
+                                    const std::string& source,
+                                    const std::string& destination) {
+    as_extended(connection).upload_file(source, destination);
+}
+
+void SSHClient::copy_file_from_remote(SSHConnection& connection,
+                                      const std::string& source,
+                                      const std::string& destination) {
+    as_extended(connection).download_file(source, destination);
+}
+
 bool SSHClient::is_available() {
     // Check if libssh is properly initialized
     return true; // libssh should be available if we got here
@@ -417,19 +576,19 @@ void SSHClient::generate_key_pair(const std::string& private_key_path,
             rc = ssh_pki_generate(SSH_KEYTYPE_ED25519, 0, &key); // ED25519 doesn't use key_size
             break;
         default:
-            THROW_SSH_ERROR(ErrorCode::InvalidArgument, "Unsupported key type");
+            THROW_SSH_ERROR(ErrorCode::InvalidArgument, "Unsupported key type", "", 0);
     }
     
     if (rc != SSH_OK) {
-        THROW_SSH_ERROR(ErrorCode::SSHKeyNotFound, "Failed to generate SSH key pair");
+        THROW_SSH_ERROR(ErrorCode::SSHKeyNotFound, "Failed to generate SSH key pair", "", 0);
     }
     
     // Export private key
     rc = ssh_pki_export_privkey_file(key, nullptr, nullptr, nullptr, private_key_path.c_str());
     if (rc != SSH_OK) {
         ssh_key_free(key);
-        THROW_SSH_ERROR(ErrorCode::SSHKeyNotFound, 
-                       "Failed to export private key to " + private_key_path);
+        THROW_SSH_ERROR(ErrorCode::SSHKeyNotFound,
+                       "Failed to export private key to " + private_key_path, "", 0);
     }
     
     // Export public key
@@ -437,7 +596,7 @@ void SSHClient::generate_key_pair(const std::string& private_key_path,
     if (rc != SSH_OK) {
         ssh_key_free(key);
         THROW_SSH_ERROR(ErrorCode::SSHKeyNotFound,
-                       "Failed to export public key to " + public_key_path);
+                       "Failed to export public key to " + public_key_path, "", 0);
     }
     
     ssh_key_free(key);
@@ -450,7 +609,9 @@ void SSHClient::generate_key_pair(const std::string& private_key_path,
 
 bool SSHClient::test_connection(const SSHCredentials& credentials) {
     try {
-        auto connection = create_connection(credentials);
+        // Static: needs its own client to reach the non-static factory.
+        SSHClient client;
+        auto connection = client.create_connection(credentials);
         connection->connect();
         connection->disconnect();
         return true;

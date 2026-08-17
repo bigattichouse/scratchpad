@@ -2,6 +2,8 @@
 
 #include <string>
 #include <memory>
+#include <format>
+#include <utility>
 
 // Forward declaration to avoid including spdlog in header
 namespace spdlog {
@@ -114,8 +116,13 @@ private:
     Logger(Logger&&) = delete;
     Logger& operator=(Logger&&) = delete;
 
+    // Defined here rather than in logger.cpp: a template needs its definition
+    // visible at every call site. std::vformat because `format` is a runtime
+    // string, not a compile-time literal.
     template<typename... Args>
-    void log_formatted(LogLevel level, const std::string& format, Args&&... args);
+    void log_formatted(LogLevel level, const std::string& format, Args&&... args) {
+        log(level, std::vformat(format, std::make_format_args(args...)));
+    }
 
     std::shared_ptr<spdlog::logger> logger_;
 };

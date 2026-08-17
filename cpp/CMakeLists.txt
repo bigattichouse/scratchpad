@@ -1,11 +1,15 @@
-# Simplified CMakeLists.txt for testing the test framework
 cmake_minimum_required(VERSION 3.20)
-project(scratchpad_tests VERSION 1.0.0 LANGUAGES CXX)
+project(scratchpad VERSION 1.0.0 LANGUAGES CXX)
 
 # Set C++ standard
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+
+# libscratchpad.so links the vendored static dependencies (fmt, spdlog), so
+# those have to be built as position-independent code too. Set before
+# FetchContent brings them in so it applies to their targets.
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 # Global compile options
 set(CMAKE_CXX_FLAGS_DEBUG "-g -O0 -Wall -Wextra -Wpedantic")
@@ -13,64 +17,77 @@ set(CMAKE_CXX_FLAGS_RELEASE "-O3 -DNDEBUG")
 
 # Set default build type
 if(NOT CMAKE_BUILD_TYPE)
-    set(CMAKE_BUILD_TYPE Debug CACHE STRING "Build type" FORCE)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
 endif()
 
 # Enable testing
 enable_testing()
 
 # Find required packages
+find_package(PkgConfig REQUIRED)
+
+# Thread support
 find_package(Threads REQUIRED)
 
-# Use FetchContent for modern dependency management
-include(FetchContent)
+# Filesystem library (may be needed for older compilers)
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS "9.0")
+    link_libraries(stdc++fs)
+endif()
 
-# GoogleTest for testing
-FetchContent_Declare(
-    googletest
-    GIT_REPOSITORY https://github.com/google/googletest.git
-    GIT_TAG v1.14.0
-)
-
-# Make GoogleTest available
-FetchContent_MakeAvailable(googletest)
-
-# Include GoogleTest
-include(GoogleTest)
-
-# Create minimal stub library for testing
-add_library(scratchpad_static STATIC
-    tests/utils/test_helpers.cpp
-    tests/utils/temp_directory.cpp
-    src/lib/domain/vm/vm_id.cpp
-    src/lib/domain/vm/vm_configuration.cpp
-    src/lib/domain/vm/virtual_machine.cpp
-    src/lib/domain/process/qemu_process.cpp
-    src/lib/application/vm_manager_impl.cpp
-    src/lib/application/image_manager_impl.cpp
-    src/lib/application/resource_manager_impl.cpp
-    src/lib/types_minimal.cpp
-    src/lib/errors_impl.cpp
-)
-
-target_include_directories(scratchpad_static PUBLIC
+# Include directories
+include_directories(
     ${CMAKE_CURRENT_SOURCE_DIR}/include
-    ${CMAKE_CURRENT_SOURCE_DIR}/tests
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
 
-target_compile_features(scratchpad_static PUBLIC cxx_std_20)
+# External dependencies
+include(cmake/dependencies.cmake)
 
-# Add all tests
-add_subdirectory(tests)
+# Library target
+add_subdirectory(src/lib)
 
-# Simple test executable
-add_executable(simple_test
-    tests/unit/simple_test.cpp
+# CLI target
+add_subdirectory(src/cli)
+
+# Tests
+if(BUILD_TESTING)
+    add_subdirectory(tests)
+endif()
+
+# Examples
+option(BUILD_EXAMPLES "Build examples" ON)
+if(BUILD_EXAMPLES)
+    add_subdirectory(examples)
+endif()
+
+# Installation rules
+include(GNUInstallDirs)
+
+# Install headers
+install(DIRECTORY include/scratchpad
+    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+    FILES_MATCHING PATTERN "*.hpp"
 )
 
-target_link_libraries(simple_test PRIVATE
-    gtest_main
-    Threads::Threads
+# Install library and executables (configured in subdirectories)
+
+# Package configuration
+include(CMakePackageConfigHelpers)
+
+configure_package_config_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/scratchpadConfig.cmake.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/scratchpadConfig.cmake"
+    INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/scratchpad
 )
 
-gtest_discover_tests(simple_test)
+write_basic_package_version_file(
+    "${CMAKE_CURRENT_BINARY_DIR}/scratchpadConfigVersion.cmake"
+    VERSION ${PROJECT_VERSION}
+    COMPATIBILITY SameMajorVersion
+)
+
+install(FILES
+    "${CMAKE_CURRENT_BINARY_DIR}/scratchpadConfig.cmake"
+    "${CMAKE_CURRENT_BINARY_DIR}/scratchpadConfigVersion.cmake"
+    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/scratchpad
+)

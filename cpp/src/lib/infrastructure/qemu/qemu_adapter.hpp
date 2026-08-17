@@ -1,7 +1,7 @@
 #pragma once
 
 #include "scratchpad/types.hpp"
-#include "domain/vm/vm_configuration.hpp"
+#include "scratchpad/domain/vm/vm_configuration.hpp"
 #include <string>
 #include <vector>
 
@@ -105,6 +105,19 @@ public:
      * @throws SystemError if QEMU not found
      */
     static std::string detect_qemu_executable();
+
+    /**
+     * Check whether a usable qemu-system binary is present on this system
+     * @return true if QEMU was found
+     */
+    static bool is_qemu_available();
+
+    /**
+     * Build the QEMU options appropriate for a VM configuration
+     * @param config VM configuration
+     * @return Options ready to pass to build_command_line()
+     */
+    static QemuOptions build_options(const VMConfiguration& config);
 
     /**
      * Detect best available acceleration

@@ -1,8 +1,11 @@
 #pragma once
 
-#include "scratchpad/types.hpp"
+// NOTE: do not include scratchpad/types.hpp here. types.hpp needs the complete
+// VMId type (ResourceRequest/ResourceAllocation hold one by value), so the
+// dependency runs types.hpp -> vm_id.hpp and must not run back the other way.
 #include <string>
 #include <chrono>
+#include <cstddef>
 #include <functional>
 
 namespace scratchpad {

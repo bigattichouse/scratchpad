@@ -85,7 +85,7 @@ private:
 
     // Progress callbacks
     void setup_progress_callbacks();
-    void on_vm_status_change(const VMId& vm_id, VMStatus old_status, VMStatus new_status);
+    void on_vm_status_change(const VMId& vm_id, VMStatus new_status, const std::string& message);
     void on_image_progress(const std::string& image_name, const ProgressInfo& info);
     void on_resource_event(const ResourceEvent& event);
 

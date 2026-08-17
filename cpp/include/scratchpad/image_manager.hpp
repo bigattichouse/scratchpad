@@ -3,23 +3,24 @@
 #include "types.hpp"
 #include "errors.hpp"
 #include <memory>
+#include <optional>
+#include <string>
 #include <vector>
 #include <functional>
 #include <future>
 
 namespace scratchpad {
 
-// Forward declarations
-class ImageDownloader;
-class ImageProvisioner;
-class OverlayManager;
-
 /**
  * Interface for managing VM images - downloading, preparing, and provisioning
- * 
+ *
  * This class handles all aspects of VM image management including downloading
- * base images, preparing customized images with packages, and managing
- * overlay disks for ephemeral VMs.
+ * base images, preparing customized images with packages, and managing the
+ * local image cache.
+ *
+ * Like VMManager and ResourceManager this is an abstract interface; obtain an
+ * instance via ServiceFactory::create_image_manager(), which returns the
+ * ImageManagerImpl defined in the library's application layer.
  */
 class ImageManager {
 public:
@@ -32,15 +33,15 @@ public:
         std::chrono::milliseconds download_timeout{300000}; // 5 minutes
         bool verify_checksums = true;
         size_t max_concurrent_downloads = 2;
+
+        Options() = default;
     };
 
     /**
-     * Progress callback for long-running operations
+     * Progress callback for long-running operations, reported per image
      */
-    using ProgressCallback = std::function<void(const std::string& operation, 
-                                                size_t current, 
-                                                size_t total,
-                                                const std::string& message)>;
+    using ProgressCallback = std::function<void(const std::string& image_name,
+                                                const ProgressInfo& info)>;
 
     /**
      * Image preparation parameters
@@ -55,284 +56,104 @@ public:
         std::optional<DiskSize> disk_size;
         std::string user_data;
         std::string network_config;
+        std::vector<std::string> ssh_public_keys;
     };
 
 public:
-    /**
-     * Construct ImageManager with specified options
-     */
-    explicit ImageManager(const Options& options);
-    
-    /**
-     * Destructor
-     */
-    virtual ~ImageManager();
+    virtual ~ImageManager() = default;
 
-    // Non-copyable, movable
+    // Non-copyable (implementations own the on-disk image cache)
     ImageManager(const ImageManager&) = delete;
     ImageManager& operator=(const ImageManager&) = delete;
-    ImageManager(ImageManager&&) noexcept;
-    ImageManager& operator=(ImageManager&&) noexcept;
 
-    // ========== Image Information ==========
-    
+    // ========== Image Discovery and Management ==========
+
     /**
-     * List all available images
-     * @return Vector of available image information
+     * List every image known to the registry, cached or not
      */
     virtual std::vector<ImageInfo> list_available_images() = 0;
-    
+
     /**
-     * List locally cached images
-     * @return Vector of local image information
+     * List images already present in the local cache
      */
     virtual std::vector<ImageInfo> list_local_images() = 0;
-    
+
     /**
      * Get detailed information about a specific image
-     * @param image_name Name of the image
-     * @return Image information
-     * @throws ImageError if image not found
+     * @throws ImageError if the image is not in the registry
      */
     virtual ImageInfo get_image_info(const std::string& image_name) = 0;
-    
+
     /**
-     * Check if an image is available for download
-     * @param image_name Name of the image
-     * @return true if available
+     * Check whether an image is present in the local cache
      */
     virtual bool is_image_available(const std::string& image_name) = 0;
 
-    // ========== Base Image Management ==========
+    // ========== Image Download and Caching ==========
 
     /**
-     * Download a base image if not already present
-     * @param type Image type to download
-     * @param force_redownload Force redownload even if present
-     * @throws ImageError if download fails
+     * Download an image into the local cache
+     * @throws ImageError if the download or checksum verification fails
      */
-    virtual void download_base_image(ImageType type, bool force_redownload = false);
+    virtual void download_image(const std::string& image_name) = 0;
 
     /**
-     * Download base image asynchronously
-     * @param type Image type to download
-     * @param force_redownload Force redownload even if present
-     * @param progress_callback Optional progress callback
-     * @return Future that completes when download is finished
+     * Download an image without blocking
+     * @return Future that completes when the download finishes
      */
-    std::future<void> download_base_image_async(
-        ImageType type, 
-        bool force_redownload = false,
-        ProgressCallback progress_callback = {}
-    );
+    virtual std::future<void> download_image_async(const std::string& image_name) = 0;
 
     /**
-     * Check if base image is available locally
-     * @param type Image type to check
-     * @return true if image is available
+     * Remove an image from the local cache
      */
-    bool is_base_image_available(ImageType type) const;
+    virtual void remove_image(const std::string& image_name) = 0;
+
+    // ========== Image Creation and Preparation ==========
 
     /**
-     * List all available base images
-     * @return Vector of base image information
-     */
-    std::vector<BaseImage> list_base_images() const;
-
-    /**
-     * Get information about a specific base image
-     * @param type Image type
-     * @return Base image information
-     * @throws ImageError if image type is not supported
-     */
-    BaseImage get_base_image_info(ImageType type) const;
-
-    /**
-     * Remove base image from local storage
-     * @param type Image type to remove
-     * @throws ImageError if image is in use
-     */
-    void remove_base_image(ImageType type);
-
-    // ========== Prepared Image Management ==========
-
-    /**
-     * Prepare a customized VM image
-     * @param params Preparation parameters
-     * @return Prepared image identifier
+     * Prepare a customized image: resize, inject SSH keys, build cloud-init
      * @throws ImageError if preparation fails
      */
-    PreparedImageId prepare_image(const PrepareParams& params);
+    virtual void prepare_image(const std::string& image_name, const PrepareParams& params) = 0;
 
     /**
-     * Prepare image asynchronously
-     * @param params Preparation parameters
-     * @param progress_callback Optional progress callback
-     * @return Future containing prepared image ID
+     * Prepare an image without blocking
+     * @return Future that completes when preparation finishes
      */
-    std::future<PreparedImageId> prepare_image_async(
-        const PrepareParams& params,
-        ProgressCallback progress_callback = {}
-    );
+    virtual std::future<void> prepare_image_async(const std::string& image_name,
+                                                  const PrepareParams& params) = 0;
+
+    // ========== Progress Monitoring ==========
 
     /**
-     * Check if prepared image exists
-     * @param image_id Prepared image identifier
-     * @return true if image exists
+     * Register a callback invoked as downloads and preparation progress
      */
-    bool is_prepared_image_available(const PreparedImageId& image_id) const;
+    virtual void set_progress_callback(ProgressCallback callback) = 0;
 
     /**
-     * List all prepared images
-     * @return Vector of prepared image information
+     * Remove any registered progress callback
      */
-    std::vector<PreparedImage> list_prepared_images() const;
+    virtual void remove_progress_callback() = 0;
+
+    // ========== Cache Management ==========
 
     /**
-     * Get information about a prepared image
-     * @param image_id Prepared image identifier
-     * @return Prepared image information
-     * @throws ImageError if image doesn't exist
+     * Get the total size of the local image cache
      */
-    PreparedImage get_prepared_image_info(const PreparedImageId& image_id) const;
+    virtual DiskSize get_cache_size() = 0;
 
     /**
-     * Remove prepared image
-     * @param image_id Prepared image identifier
-     * @throws ImageError if image is in use
+     * Remove every cached image
      */
-    void remove_prepared_image(const PreparedImageId& image_id);
+    virtual void clear_cache() = 0;
 
     /**
-     * Update prepared image (re-run provisioning)
-     * @param image_id Existing prepared image identifier
-     * @param config New provisioning configuration
-     * @param progress_callback Optional progress callback
-     * @return Updated prepared image ID (may be different)
+     * Set the cache size above which old images are evicted
      */
-    PreparedImageId update_prepared_image(
-        const PreparedImageId& image_id,
-        const ProvisioningConfig& config,
-        ProgressCallback progress_callback = {}
-    );
+    virtual void set_cache_limit(DiskSize limit) = 0;
 
-    // ========== Overlay Disk Management ==========
-
-    /**
-     * Create overlay disk for ephemeral VM
-     * @param base_image_id Base image to create overlay from
-     * @param overlay_name Name for the overlay
-     * @return Path to created overlay disk
-     * @throws ImageError if base image doesn't exist
-     */
-    std::string create_overlay_disk(const PreparedImageId& base_image_id, const std::string& overlay_name);
-
-    /**
-     * Remove overlay disk
-     * @param overlay_path Path to overlay disk
-     */
-    void remove_overlay_disk(const std::string& overlay_path);
-
-    /**
-     * List all overlay disks
-     * @return Vector of overlay disk information
-     */
-    std::vector<OverlayDisk> list_overlay_disks() const;
-
-    /**
-     * Clean up orphaned overlay disks
-     * @return Number of overlay disks removed
-     */
-    size_t cleanup_orphaned_overlays();
-
-    // ========== Image Information and Utilities ==========
-
-    /**
-     * Get disk usage information for all images
-     * @return Total disk space used by images
-     */
-    DiskSize get_total_image_size() const;
-
-    /**
-     * Get available image types
-     * @return Vector of supported image types
-     */
-    std::vector<ImageType> get_supported_image_types() const;
-
-    /**
-     * Validate image integrity
-     * @param image_id Image identifier (base or prepared)
-     * @return true if image is valid
-     */
-    bool validate_image_integrity(const std::string& image_id) const;
-
-    /**
-     * Get recommended packages for image type
-     * @param type Image type
-     * @return Vector of recommended packages
-     */
-    PackageList get_recommended_packages(ImageType type) const;
-
-    /**
-     * Test image by starting temporary VM
-     * @param image_id Image identifier to test
-     * @param test_commands Commands to run for testing
-     * @return true if all tests pass
-     */
-    bool test_image(const PreparedImageId& image_id, const std::vector<std::string>& test_commands = {});
-
-    // ========== Cloud-init Management ==========
-
-    /**
-     * Generate cloud-init configuration
-     * @param config Provisioning configuration
-     * @param ssh_public_key SSH public key to inject
-     * @return Path to generated cloud-init ISO
-     */
-    std::string generate_cloud_init(const ProvisioningConfig& config, const std::string& ssh_public_key);
-
-    /**
-     * Validate cloud-init configuration
-     * @param config Provisioning configuration
-     * @return true if configuration is valid
-     */
-    bool validate_cloud_init_config(const ProvisioningConfig& config) const;
-
-    // ========== Cleanup and Maintenance ==========
-
-    /**
-     * Clean up temporary files and caches
-     * @param aggressive Perform aggressive cleanup (remove cached downloads)
-     * @return Amount of space freed
-     */
-    DiskSize cleanup_temporary_files(bool aggressive = false);
-
-    /**
-     * Compact image files to save space
-     * @param image_id Optional specific image to compact
-     * @return Amount of space saved
-     */
-    DiskSize compact_images(const std::optional<PreparedImageId>& image_id = {});
-
-    /**
-     * Export prepared image to file
-     * @param image_id Prepared image identifier
-     * @param export_path Path to export file
-     * @param compress Compress exported image
-     */
-    void export_image(const PreparedImageId& image_id, const std::string& export_path, bool compress = true);
-
-    /**
-     * Import prepared image from file
-     * @param import_path Path to import file
-     * @param image_name Name for imported image
-     * @return Imported image identifier
-     */
-    PreparedImageId import_image(const std::string& import_path, const std::string& image_name);
-
-private:
-    class Impl;
-    std::unique_ptr<Impl> impl_;
+protected:
+    ImageManager() = default;
 };
 
 } // namespace scratchpad

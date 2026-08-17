@@ -50,7 +50,7 @@ ResourceAllocation ResourceManagerImpl::allocate_resources(const ResourceRequest
                  request.memory.bytes / (1024 * 1024),
                  request.disk.bytes / (1024 * 1024 * 1024),
                  request.cpu_cores,
-                 request.vm_id);
+                 request.vm_id.value());
     
     validate_resource_request(request);
     
@@ -65,7 +65,7 @@ ResourceAllocation ResourceManagerImpl::allocate_resources(const ResourceRequest
     auto vm_it = vm_allocations_.find(request.vm_id);
     if (vm_it != vm_allocations_.end()) {
         THROW_RESOURCE_ERROR(ErrorCode::InvalidArgument,
-                           "VM already has resource allocation: " + request.vm_id, "vm");
+                           "VM already has resource allocation: " + request.vm_id.value(), "vm");
     }
     
     // Allocate SSH port
@@ -81,8 +81,8 @@ ResourceAllocation ResourceManagerImpl::allocate_resources(const ResourceRequest
     
     PortAllocation port_allocation(ssh_port, request.vm_id);
     
-    // Update tracking
-    vm_allocations_[request.vm_id] = vm_allocation;
+    // Update tracking (insert_or_assign: VMResourceAllocation has no default ctor)
+    vm_allocations_.insert_or_assign(request.vm_id.value(), vm_allocation);
     port_allocations_[ssh_port] = port_allocation;
     
     allocated_memory_bytes_ += request.memory.bytes;
@@ -101,7 +101,7 @@ ResourceAllocation ResourceManagerImpl::allocate_resources(const ResourceRequest
     allocation.ssh_port = ssh_port;
     allocation.allocated_at = std::chrono::system_clock::now();
     
-    logger_.info("Resources allocated successfully for VM {}: port {}", request.vm_id, ssh_port);
+    logger_.info("Resources allocated successfully for VM {}: port {}", request.vm_id.value(), ssh_port);
     
     // Check if we're approaching resource limits
     check_resource_thresholds();
@@ -110,7 +110,7 @@ ResourceAllocation ResourceManagerImpl::allocate_resources(const ResourceRequest
 }
 
 void ResourceManagerImpl::deallocate_resources(const ResourceAllocation& allocation) {
-    logger_.debug("Deallocating resources for VM {}", allocation.vm_id);
+    logger_.debug("Deallocating resources for VM {}", allocation.vm_id.value());
     
     std::unique_lock lock(allocations_mutex_);
     
@@ -130,7 +130,7 @@ void ResourceManagerImpl::deallocate_resources(const ResourceAllocation& allocat
         allocated_port_count_--;
     }
     
-    logger_.info("Resources deallocated for VM {}", allocation.vm_id);
+    logger_.info("Resources deallocated for VM {}", allocation.vm_id.value());
 }
 
 bool ResourceManagerImpl::can_allocate_resources(const ResourceRequest& request) const {
@@ -178,7 +178,10 @@ ResourceUsage ResourceManagerImpl::get_current_usage() const {
     usage.allocated_memory = MemoryAmount{allocated_memory_bytes_.load()};
     usage.allocated_disk = DiskSize{allocated_disk_bytes_.load()};
     usage.allocated_cpu_cores = allocated_cpu_cores_.load();
-    usage.allocated_ports = allocated_port_count_.load();
+    usage.allocated_ports.reserve(port_allocations_.size());
+    for (const auto& [port, allocation] : port_allocations_) {
+        usage.allocated_ports.push_back(port);
+    }
     usage.running_vms = vm_allocations_.size();
     usage.total_vms = vm_allocations_.size();
     

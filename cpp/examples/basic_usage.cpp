@@ -67,7 +67,7 @@ int main() {
         
         // Create VM
         std::cout << "\n5. Creating VM..." << std::endl;
-        CreateParams create_params;
+        VMManager::CreateParams create_params;
         create_params.image_name = image_name;
         create_params.memory = MemoryAmount::from_string("1G");
         create_params.disk_size = DiskSize::from_string("5G");
@@ -90,7 +90,7 @@ int main() {
         
         // Check OS version
         {
-            ExecuteParams exec_params;
+            VMManager::ExecuteParams exec_params;
             exec_params.command = "cat /etc/os-release | head -1";
             exec_params.timeout = std::chrono::seconds(10);
             
@@ -100,7 +100,7 @@ int main() {
         
         // Check available memory
         {
-            ExecuteParams exec_params;
+            VMManager::ExecuteParams exec_params;
             exec_params.command = "free -h | grep Mem:";
             exec_params.timeout = std::chrono::seconds(10);
             
@@ -112,7 +112,7 @@ int main() {
         {
             std::cout << "Installing and testing Python..." << std::endl;
             
-            ExecuteParams exec_params;
+            VMManager::ExecuteParams exec_params;
             exec_params.command = "sudo apt-get update && sudo apt-get install -y python3";
             exec_params.timeout = std::chrono::seconds(60);
             
@@ -135,9 +135,9 @@ int main() {
         std::cout << "\n8. VM Status:" << std::endl;
         auto vm_info = vm_manager.get_vm_info(vm_id);
         std::cout << "  Status: " << static_cast<int>(vm_info.status) << std::endl;
-        std::cout << "  Memory: " << vm_info.configuration.memory.to_string() << std::endl;
-        std::cout << "  CPUs: " << vm_info.configuration.cpu_cores << std::endl;
-        std::cout << "  SSH Port: " << vm_info.configuration.ssh_port << std::endl;
+        std::cout << "  Memory: " << vm_info.configuration.memory().to_string() << std::endl;
+        std::cout << "  CPUs: " << vm_info.configuration.cpu_cores() << std::endl;
+        std::cout << "  SSH Port: " << vm_info.configuration.network_config().ssh_port << std::endl;
         std::cout << "  Commands executed: " << vm_info.statistics.commands_executed << std::endl;
         
         // Show resource usage

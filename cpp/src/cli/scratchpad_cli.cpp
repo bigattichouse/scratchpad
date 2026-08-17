@@ -115,7 +115,7 @@ int ScratchpadCLI::handle_create(const std::vector<std::string>& args) {
     }
     
     // Parse options
-    CreateParams params;
+    VMManager::CreateParams params;
     params.image_name = image_name;
     params.memory = MemoryAmount::from_string(get_option(opts, "memory", "2G"));
     params.disk_size = DiskSize::from_string(get_option(opts, "disk", "10G"));
@@ -265,7 +265,7 @@ int ScratchpadCLI::handle_execute(const std::vector<std::string>& args) {
         command += args[i];
     }
     
-    ExecuteParams params;
+    VMManager::ExecuteParams params;
     params.command = command;
     params.capture_output = true;
     params.timeout = std::chrono::milliseconds(30000); // 30 seconds
@@ -391,7 +391,7 @@ int ScratchpadCLI::handle_prepare(const std::vector<std::string>& args) {
     std::string image_name = args[0];
     auto opts = parse_options(std::vector<std::string>(args.begin() + 1, args.end()));
     
-    PrepareParams params;
+    ImageManager::PrepareParams params;
     if (has_option(opts, "disk-size")) {
         params.disk_size = DiskSize::from_string(get_option(opts, "disk-size"));
     }
@@ -600,11 +600,11 @@ void ScratchpadCLI::print_command_help(const std::string& command_name) {
 void ScratchpadCLI::print_vm_info(const VMInfo& info) {
     std::cout << "VM ID: " << info.vm_id.value() << std::endl;
     std::cout << "Status: " << static_cast<int>(info.status) << std::endl;
-    std::cout << "Image: " << info.configuration.image_name << std::endl;
-    std::cout << "Memory: " << info.configuration.memory.to_string() << std::endl;
-    std::cout << "Disk: " << info.configuration.disk_size.to_string() << std::endl;
-    std::cout << "CPUs: " << info.configuration.cpu_cores << std::endl;
-    std::cout << "SSH Port: " << info.configuration.ssh_port << std::endl;
+    std::cout << "Image: " << image_type_to_string(info.configuration.base_image()) << std::endl;
+    std::cout << "Memory: " << info.configuration.memory().to_string() << std::endl;
+    std::cout << "Disk: " << info.configuration.disk_size().to_string() << std::endl;
+    std::cout << "CPUs: " << info.configuration.cpu_cores() << std::endl;
+    std::cout << "SSH Port: " << info.configuration.network_config().ssh_port << std::endl;
     std::cout << "Created: " << format_timestamp(info.created_at) << std::endl;
     
     if (info.started_at.has_value()) {
@@ -630,10 +630,10 @@ void ScratchpadCLI::print_vm_list(const std::vector<VMInfo>& vms) {
     for (const auto& info : vms) {
         std::cout << std::left << std::setw(36) << info.vm_id.value()
                   << std::setw(12) << static_cast<int>(info.status)
-                  << std::setw(20) << info.configuration.image_name
-                  << std::setw(10) << info.configuration.memory.to_string()
-                  << std::setw(8) << info.configuration.cpu_cores
-                  << info.configuration.ssh_port << std::endl;
+                  << std::setw(20) << image_type_to_string(info.configuration.base_image())
+                  << std::setw(10) << info.configuration.memory().to_string()
+                  << std::setw(8) << info.configuration.cpu_cores()
+                  << info.configuration.network_config().ssh_port << std::endl;
     }
 }
 
@@ -678,7 +678,7 @@ void ScratchpadCLI::print_resource_usage(const ResourceUsage& usage) {
     std::cout << "  Allocated Memory: " << usage.allocated_memory.to_string() << std::endl;
     std::cout << "  Allocated Disk: " << usage.allocated_disk.to_string() << std::endl;
     std::cout << "  Allocated CPUs: " << usage.allocated_cpu_cores << std::endl;
-    std::cout << "  Allocated Ports: " << usage.allocated_ports << std::endl;
+    std::cout << "  Allocated Ports: " << usage.allocated_ports.size() << std::endl;
 }
 
 VMId ScratchpadCLI::resolve_vm_id(const std::string& input) {
@@ -780,8 +780,8 @@ std::string ScratchpadCLI::get_option(const ParsedOptions& opts, const std::stri
 
 void ScratchpadCLI::setup_progress_callbacks() {
     vm_manager_->set_status_callback(
-        [this](const VMId& vm_id, VMStatus old_status, VMStatus new_status) {
-            on_vm_status_change(vm_id, old_status, new_status);
+        [this](const VMId& vm_id, VMStatus new_status, const std::string& message) {
+            on_vm_status_change(vm_id, new_status, message);
         });
     
     image_manager_->set_progress_callback(
@@ -795,22 +795,28 @@ void ScratchpadCLI::setup_progress_callbacks() {
         });
 }
 
-void ScratchpadCLI::on_vm_status_change(const VMId& vm_id, VMStatus old_status, VMStatus new_status) {
+void ScratchpadCLI::on_vm_status_change(const VMId& vm_id, VMStatus new_status,
+                                        const std::string& message) {
     if (verbose_mode_ && !quiet_mode_) {
-        std::cout << "VM " << vm_id.value() << " status changed: " 
-                  << static_cast<int>(old_status) << " -> " << static_cast<int>(new_status) << std::endl;
+        std::cout << "VM " << vm_id.value() << " status changed to "
+                  << static_cast<int>(new_status);
+        if (!message.empty()) {
+            std::cout << ": " << message;
+        }
+        std::cout << std::endl;
     }
 }
 
 void ScratchpadCLI::on_image_progress(const std::string& image_name, const ProgressInfo& info) {
     if (!quiet_mode_) {
-        if (info.percentage >= 0) {
-            std::cout << "\rDownloading " << image_name << ": " << info.percentage << "% - " << info.message << std::flush;
-            if (info.percentage >= 100) {
+        if (info.progress_percent >= 0) {
+            std::cout << "\rDownloading " << image_name << ": " << info.progress_percent
+                      << "% - " << info.status_message << std::flush;
+            if (info.progress_percent >= 100) {
                 std::cout << std::endl;
             }
         } else {
-            std::cout << "\r" << image_name << ": " << info.message << std::endl;
+            std::cout << "\r" << image_name << ": " << info.status_message << std::endl;
         }
     }
 }

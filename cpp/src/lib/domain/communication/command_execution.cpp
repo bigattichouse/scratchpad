@@ -12,7 +12,7 @@ CommandExecution::CommandExecution(const std::string& command,
     , exit_code_(0) {
     
     if (command.empty()) {
-        THROW_SSH_ERROR(ErrorCode::InvalidArgument, "Command cannot be empty");
+        THROW_SSH_ERROR(ErrorCode::InvalidArgument, "Command cannot be empty", "", 0);
     }
     
     // Generate unique execution ID
@@ -29,9 +29,10 @@ void CommandExecution::set_status(ExecutionStatus new_status) {
     // Validate status transitions
     if (!is_valid_status_transition(status_, new_status)) {
         THROW_SSH_ERROR(ErrorCode::InvalidArgument,
-                       "Invalid execution status transition from " + 
+                       "Invalid execution status transition from " +
                        std::string(status_to_string(status_)) + " to " +
-                       std::string(status_to_string(new_status)));
+                       std::string(status_to_string(new_status)),
+                       "", 0);
     }
     
     ExecutionStatus old_status = status_;
@@ -250,77 +251,12 @@ ExecutionStatus CommandExecution::status_from_string(std::string_view status_str
     if (status_str == "cancelled")      return ExecutionStatus::Cancelled;
     
     THROW_SSH_ERROR(ErrorCode::InvalidArgument,
-                   "Unknown execution status: " + std::string(status_str));
+                   "Unknown execution status: " + std::string(status_str),
+                   "", 0);
 }
 
-// ExecutionContext implementation
 
-ExecutionContext ExecutionContext::create_default() {
-    ExecutionContext context;
-    context.timeout = std::chrono::milliseconds(300000); // 5 minutes
-    context.capture_output = true;
-    return context;
-}
-
-ExecutionContext ExecutionContext::create_with_timeout(std::chrono::milliseconds timeout) {
-    auto context = create_default();
-    context.timeout = timeout;
-    return context;
-}
-
-ExecutionContext ExecutionContext::create_with_directory(const std::string& working_dir) {
-    auto context = create_default();
-    context.working_directory = working_dir;
-    return context;
-}
-
-ExecutionContext ExecutionContext::create_with_environment(
-    const std::map<std::string, std::string>& env_vars) {
-    auto context = create_default();
-    context.environment_vars = env_vars;
-    return context;
-}
-
-bool ExecutionContext::validate() const {
-    // Check timeout is positive
-    if (timeout <= std::chrono::milliseconds::zero()) {
-        return false;
-    }
-    
-    // Check working directory is absolute if specified
-    if (working_directory.has_value()) {
-        const auto& dir = working_directory.value();
-        if (dir.empty() || dir[0] != '/') {
-            return false;
-        }
-    }
-    
-    // Check environment variable names are not empty
-    for (const auto& [name, value] : environment_vars) {
-        if (name.empty()) {
-            return false;
-        }
-    }
-    
-    return true;
-}
-
-void ExecutionContext::add_environment_variable(const std::string& name, const std::string& value) {
-    if (!name.empty()) {
-        environment_vars[name] = value;
-    }
-}
-
-void ExecutionContext::remove_environment_variable(const std::string& name) {
-    environment_vars.erase(name);
-}
-
-std::optional<std::string> ExecutionContext::get_environment_variable(const std::string& name) const {
-    auto it = environment_vars.find(name);
-    if (it != environment_vars.end()) {
-        return it->second;
-    }
-    return {};
-}
+// ExecutionContext members are defined in types_impl.cpp, alongside the other
+// shared value types from scratchpad/types.hpp.
 
 } // namespace scratchpad
