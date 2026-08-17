@@ -78,6 +78,7 @@ TEST_F(VirtualMachineTest, ConfigurationUpdate) {
     EXPECT_EQ(vm.configuration().cpu_cores(), 4);
     
     // Cannot update when running
+    vm.set_status(VMStatus::Starting);
     vm.set_status(VMStatus::Running);
     EXPECT_THROW(vm.update_configuration(new_config), ScratchpadError);
 }
@@ -179,6 +180,7 @@ TEST_F(VirtualMachineTest, StateQueries) {
     EXPECT_FALSE(vm.has_error());
     
     // Running state
+    vm.set_status(VMStatus::Starting);
     vm.set_status(VMStatus::Running);
     EXPECT_FALSE(vm.is_stopped());
     EXPECT_TRUE(vm.is_running());
@@ -353,6 +355,7 @@ TEST_F(VirtualMachineTest, MoveSemantics) {
 // Persistence and serialization tests
 TEST_F(VirtualMachineTest, PersistenceOperations) {
     VirtualMachine vm(test_config_);
+    vm.set_status(VMStatus::Starting);
     vm.set_status(VMStatus::Running);
     vm.set_qemu_process_id(12345);
     vm.set_ssh_port(2222);
@@ -379,6 +382,7 @@ TEST_F(VirtualMachineTest, StateValidation) {
     // Manually put VM in invalid state (this would normally not happen)
     // We can't easily test this without breaking encapsulation
     // but we can test the validation logic
+    vm.set_status(VMStatus::Starting);
     vm.set_status(VMStatus::Running);
     vm.set_qemu_process_id(12345);
     EXPECT_TRUE(vm.is_in_valid_state());

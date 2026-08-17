@@ -215,7 +215,10 @@ bool VirtualMachine::is_valid_status_transition(VMStatus from, VMStatus to) {
     
     switch (from) {
         case VMStatus::Stopped:
-            return to == VMStatus::Starting || to == VMStatus::Running;
+            // Must pass through Starting: that is where the QEMU process is
+            // launched, so a direct jump to Running would report a VM as up
+            // with no process behind it.
+            return to == VMStatus::Starting;
             
         case VMStatus::Starting:
             return to == VMStatus::Running || to == VMStatus::Stopped;
