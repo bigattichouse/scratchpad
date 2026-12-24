@@ -146,11 +146,126 @@ struct CommandResult {
     }
 };
 
+// Guest network modes
+enum class NetworkMode {
+    None,           // No network device at all (air-gapped)
+    User,           // SLIRP user networking with full outbound access
+    UserRestricted  // SLIRP with restrict=on: host forwards only, no outbound
+};
+
+// Host-to-guest port forward on user networking
+struct PortForward {
+    std::string protocol = "tcp";        // "tcp" or "udp"
+    std::string host_addr = "127.0.0.1"; // Never 0.0.0.0 unless asked for
+    PortNumber host_port = 0;
+    PortNumber guest_port = 0;
+};
+
 // Network configuration
 struct NetworkConfiguration {
     PortNumber ssh_port = 0;
     std::optional<PortNumber> vnc_port;
     bool enable_port_forwarding = true;
+    // Unset keeps the historical behavior: User when networking is enabled.
+    std::optional<NetworkMode> mode;
+    std::vector<PortForward> port_forwards;
+};
+
+// ========== OS development: boot, storage, channels, serial, machine ==========
+
+enum class BootMode {
+    Disk,    // -boot c from the primary disk
+    Direct,  // -kernel [-initrd] [-append]
+    Iso      // Boot from a CD-ROM image
+};
+
+struct BootConfiguration {
+    BootMode mode = BootMode::Disk;
+    std::string kernel_path;      // Required when mode == Direct
+    std::string initrd_path;      // Optional
+    std::string kernel_cmdline;   // Optional, one argv entry to -append
+    std::string iso_path;         // Required when mode == Iso
+    std::string bios_path;        // Optional legacy -bios
+    std::string ovmf_code_path;   // Optional UEFI code (read-only pflash)
+    std::string ovmf_vars_path;   // Optional UEFI vars (writable pflash)
+    bool direct_diskless = false; // Direct boot without the primary disk
+};
+
+enum class DiskFormat { Qcow2, Raw, Iso };
+enum class DiskInterface { Virtio, Nvme, Sata, Ide, Usb };
+
+struct DiskAttachment {
+    std::string path;
+    DiskFormat format = DiskFormat::Qcow2;
+    DiskInterface interface = DiskInterface::Virtio;
+    bool read_only = false;
+    bool snapshot = false;  // Writes are discarded when QEMU exits
+    std::string serial;     // Optional device serial
+    std::string id;         // Optional drive id; generated when empty
+};
+
+enum class ChannelKind {
+    Vsock,        // vhost-vsock-pci with a guest CID
+    VirtioSerial  // virtserialport backed by a host AF_UNIX socket
+};
+
+struct VirtioChannel {
+    ChannelKind kind = ChannelKind::VirtioSerial;
+    uint32_t guest_cid = 0;       // Vsock: must be >= 3 (0, 1, 2 are reserved)
+    std::string name;             // VirtioSerial: /dev/virtio-ports/<name>
+    std::string host_socket_path; // VirtioSerial: AF_UNIX path on the host
+    bool is_server = false;       // QEMU listens instead of connecting
+    bool wait_for_client = false; // With is_server: block startup until a client connects
+
+    static VirtioChannel vsock(uint32_t cid) {
+        VirtioChannel c;
+        c.kind = ChannelKind::Vsock;
+        c.guest_cid = cid;
+        return c;
+    }
+    static VirtioChannel virtio_serial(const std::string& name, const std::string& socket_path,
+                                       bool server = false, bool wait = false) {
+        VirtioChannel c;
+        c.kind = ChannelKind::VirtioSerial;
+        c.name = name;
+        c.host_socket_path = socket_path;
+        c.is_server = server;
+        c.wait_for_client = wait;
+        return c;
+    }
+};
+
+enum class SerialMode {
+    None,       // -serial null
+    Stdio,      // -serial stdio
+    MonStdio,   // -serial mon:stdio (Ctrl-A c for the monitor)
+    File,       // -serial file:<path>
+    UnixSocket, // -serial unix:<path>,server=on,wait=off
+    TcpSocket   // -serial tcp:<addr>:<port>,server=on,wait=off
+};
+
+struct SerialConfig {
+    SerialMode mode = SerialMode::None;
+    std::string path;                    // File and UnixSocket
+    std::string host_addr = "127.0.0.1"; // TcpSocket
+    PortNumber port = 0;                 // TcpSocket
+    // SSH-less readiness: with File mode, wait until the log matches this
+    // ECMAScript regex. Empty means a process-liveness check only.
+    std::string ready_pattern;
+    std::chrono::milliseconds ready_timeout{30000};
+};
+
+enum class Architecture { X86_64, Aarch64, Riscv64 };
+
+struct MachineConfiguration {
+    Architecture arch = Architecture::X86_64;
+    std::string machine_type;      // Empty: "pc" on x86_64
+    std::string cpu_model;         // Empty: "host" with acceleration, "qemu64" on TCG
+    bool enable_rng = false;       // virtio-rng-pci fed from /dev/urandom
+    bool enable_watchdog = false;  // i6300esb
+    bool enable_audio = false;     // intel-hda + hda-duplex on a null backend
+    bool enable_gpu = false;       // virtio-gpu-pci
+    bool enable_usb = false;       // qemu-xhci
 };
 
 // Resource limits and usage

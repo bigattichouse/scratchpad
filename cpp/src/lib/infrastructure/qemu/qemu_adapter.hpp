@@ -4,6 +4,7 @@
 #include "scratchpad/domain/vm/vm_configuration.hpp"
 #include <string>
 #include <vector>
+#include <chrono>
 
 namespace scratchpad::infrastructure {
 
@@ -26,7 +27,10 @@ struct QemuOptions {
     
     // Advanced options
     std::string firmware_path;
-    std::vector<std::string> extra_args;
+    std::vector<std::string> extra_args;  // Appended last, verbatim
+
+    // Overrides the detected QEMU binary (tests, custom builds)
+    std::string qemu_executable;
     
     /**
      * Create default QEMU options
@@ -67,6 +71,7 @@ public:
         bool supports_virtfs = false;
         bool supports_vnc = false;
         bool supports_usb = false;
+        bool supports_vsock = false;  // /dev/vhost-vsock is present
     };
     
     /**
@@ -138,6 +143,57 @@ public:
      */
     const Capabilities& get_capabilities() const { return capabilities_; }
 
+    // ========== Process Execution ==========
+
+    /**
+     * Run a program with an argv vector (no shell) and wait for it
+     * @param argv Program and arguments; argv[0] is looked up in PATH
+     * @param output If non-null, receives stdout; otherwise stdout is discarded
+     * @return Exit status, or -1 if the program could not be started
+     */
+    static int run_program(const std::vector<std::string>& argv, std::string* output = nullptr);
+
+    /**
+     * Start a long-running program in the background (no shell)
+     * @param argv Program and arguments
+     * @param log_path If non-empty, stdout and stderr are appended here;
+     *                 otherwise they go to /dev/null. stdin is /dev/null.
+     * @return Process ID of the child
+     * @throws SystemError if the program cannot be started
+     */
+    static ProcessId launch(const std::vector<std::string>& argv, const std::string& log_path = "");
+
+    /**
+     * Check whether a child started by launch() is still running; reaps it if not
+     * @param pid Process ID
+     * @param exit_status If non-null and the child has exited, receives its status
+     * @return true while the child runs
+     */
+    static bool is_process_alive(ProcessId pid, int* exit_status = nullptr);
+
+    /**
+     * Stop a child: SIGTERM, then SIGKILL after the grace period, then reap
+     * @param pid Process ID
+     * @param grace Time to wait after SIGTERM
+     * @return true if SIGKILL was needed
+     */
+    static bool terminate(ProcessId pid, std::chrono::milliseconds grace = std::chrono::milliseconds(5000));
+
+    /**
+     * Escape a value for a QEMU option list (",": ",,")
+     * @param value Raw value such as a host path
+     * @return Escaped value
+     */
+    static std::string escape_option_value(const std::string& value);
+
+    /**
+     * Check host prerequisites that QEMU would otherwise report cryptically
+     * (for example /dev/vhost-vsock for a vsock channel)
+     * @param config VM configuration
+     * @return Problems found; empty when the VM can be launched
+     */
+    std::vector<std::string> check_launch_requirements(const VMConfiguration& config) const;
+
     // ========== Disk Management ==========
 
     /**
@@ -195,10 +251,25 @@ private:
                                   const QemuOptions& options);
     
     void add_serial_configuration(std::vector<std::string>& cmd,
+                                 const VMConfiguration& config,
                                  const QemuOptions& options);
     
     void add_boot_configuration(std::vector<std::string>& cmd,
+                               const VMConfiguration& config,
                                const QemuOptions& options);
+
+    void add_firmware_configuration(std::vector<std::string>& cmd,
+                                    const VMConfiguration& config,
+                                    const QemuOptions& options);
+
+    void add_extra_disks(std::vector<std::string>& cmd,
+                         const VMConfiguration& config);
+
+    void add_channel_configuration(std::vector<std::string>& cmd,
+                                   const VMConfiguration& config);
+
+    void add_device_configuration(std::vector<std::string>& cmd,
+                                  const VMConfiguration& config);
     
     void add_virtfs_configuration(std::vector<std::string>& cmd,
                                  const std::string& host_path,

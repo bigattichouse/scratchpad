@@ -5,6 +5,7 @@ add_executable(test_vm_domain
     test_vm_id.cpp
     test_vm_configuration.cpp
     test_virtual_machine.cpp
+    test_os_dev_configuration.cpp
 )
 
 target_link_libraries(test_vm_domain PRIVATE

@@ -302,6 +302,76 @@ public:
      */
     bool has_work_directory() const { return !work_directory_.empty(); }
 
+    // ========== OS Development: Boot, Storage, Channels, Serial, Machine ==========
+
+    /**
+     * Get boot configuration (default: BootMode::Disk)
+     * @return Boot configuration
+     */
+    const BootConfiguration& boot_config() const { return boot_config_; }
+
+    /**
+     * Set boot configuration (checked by validate())
+     * @param config Boot configuration
+     */
+    void set_boot_configuration(const BootConfiguration& config) { boot_config_ = config; }
+
+    /**
+     * Get extra disks attached after the primary disk
+     * @return Disk attachments
+     */
+    const std::vector<DiskAttachment>& disks() const { return disks_; }
+
+    /**
+     * Attach an extra disk
+     * @param disk Disk attachment
+     * @throws VMError if the path is empty
+     */
+    void add_disk(const DiskAttachment& disk);
+
+    /**
+     * Get host-to-guest channels
+     * @return Virtio channels
+     */
+    const std::vector<VirtioChannel>& channels() const { return channels_; }
+
+    /**
+     * Add a host-to-guest channel (checked by validate())
+     * @param channel Virtio channel
+     */
+    void add_channel(const VirtioChannel& channel) { channels_.push_back(channel); }
+
+    /**
+     * Get serial console configuration
+     * @return Serial configuration if set; unset keeps the QemuOptions behavior
+     */
+    const std::optional<SerialConfig>& serial_config() const { return serial_config_; }
+
+    /**
+     * Set serial console configuration
+     * @param config Serial configuration
+     */
+    void set_serial_configuration(const SerialConfig& config) { serial_config_ = config; }
+
+    /**
+     * Get machine, architecture and optional device configuration
+     * @return Machine configuration
+     */
+    const MachineConfiguration& machine_config() const { return machine_config_; }
+
+    /**
+     * Set machine configuration
+     * @param config Machine configuration
+     */
+    void set_machine_configuration(const MachineConfiguration& config) { machine_config_ = config; }
+
+    /**
+     * Effective network mode: None when networking is disabled, otherwise
+     * the configured mode, defaulting to User
+     * @return Network mode
+     */
+    NetworkMode network_mode() const;
+
     // ========== Validation ==========
 
     /**
@@ -364,6 +434,20 @@ public:
                                            const DiskSize& disk_size,
                                            uint32_t cpu_cores);
 
+    /**
+     * Create a configuration that boots a kernel directly, with no SSH and
+     * no network. Callers opt in to disks, networking and channels.
+     * @param vm_id VM identifier
+     * @param kernel_path Path to the kernel image
+     * @param initrd_path Path to the initrd (may be empty)
+     * @param kernel_cmdline Kernel command line (may be empty)
+     * @return Direct boot configuration
+     */
+    static VMConfiguration create_direct_boot(const VMId& vm_id,
+                                              const std::string& kernel_path,
+                                              const std::string& initrd_path = "",
+                                              const std::string& kernel_cmdline = "");
+
     // ========== Utility Methods ==========
 
     /**
@@ -405,6 +489,15 @@ private:
     std::map<std::string, std::string> environment_variables_;
     std::vector<std::string> custom_commands_;
     std::string work_directory_;
+
+    // OS development
+    BootConfiguration boot_config_;
+    std::vector<DiskAttachment> disks_;
+    std::vector<VirtioChannel> channels_;
+    std::optional<SerialConfig> serial_config_;
+    MachineConfiguration machine_config_;
+
+    void collect_os_dev_errors(std::vector<std::string>& errors) const;
 };
 
 } // namespace scratchpad
