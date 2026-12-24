@@ -67,6 +67,34 @@ Process safety
   escape, shall be rejected if they contain ','.
 - REQ-OSD-042 `extra_args` shall be appended last, verbatim.
 
+Lifecycle (M4)
+- REQ-OSD-050 When SSH is disabled, `start_vm` shall not open SSH, and shall
+  report Running once QEMU has stayed alive for the startup window and, if a
+  serial ready pattern is set, the serial log has matched it.
+- REQ-OSD-051 When QEMU exits during startup, `start_vm` shall fail with
+  `VMStartupFailed`, naming the exit code and the QEMU log if one was set.
+- REQ-OSD-052 `execute_command`/`copy_*` on an SSH-less VM shall fail with a
+  message that points at the serial console or a virtio channel.
+- REQ-OSD-053 `stop_vm` shall stop QEMU with SIGTERM, then SIGKILL after a
+  grace period, without SSH.
+- REQ-OSD-054 An SSH-less VM shall not be allocated an SSH port.
+- REQ-OSD-055 KVM shall be selected only when `/dev/kvm` is accessible.
+
+CLI (M5)
+- REQ-OSD-060 `scratchpad boot` shall run QEMU in the foreground with the
+  serial console on the terminal by default.
+- REQ-OSD-061 Without `--net` or `--port-fwd`, the guest shall have no
+  network device. With only `--port-fwd`, the mode shall be restricted.
+- REQ-OSD-062 `--dry-run` shall print exactly one line on stdout: the
+  shell-quoted QEMU command. Diagnostics go to stderr.
+- REQ-OSD-063 Validation shall reject AF_UNIX socket paths over 107 bytes.
+
+Relay
+- REQ-OSD-070 `vsock-unix-relay` shall create listening Unix sockets with
+  mode 0600 and shall not replace a path that is not a socket.
+- REQ-OSD-071 The relay shall propagate half-close and survive a peer that
+  closes early (no SIGPIPE).
+
 ## Decisions
 
 D-01 **Fix `-netdev none`.** It fails at QEMU startup ("Parameter 'id' is
@@ -106,3 +134,58 @@ the null backend keeps CI and headless hosts silent.
 
 D-08 **qemu-img output is parsed with nlohmann::json** (already a
 dependency) instead of substring matching.
+
+D-09 **SSH port 0 is allowed only when SSH is disabled.** An existing test
+requires `set_network_configuration` to reject port 0; an SSH-less VM has
+no port, so the rule became "0 means none, only without SSH".
+
+D-10 **`scratchpad boot` execs QEMU** instead of managing it through
+`VMManager`. The C++ CLI keeps VMs in memory per process (a later
+`scratchpad start` cannot find them), so a foreground boot is the honest
+model; exec gives QEMU the terminal and signals directly. Background,
+managed boots are available through the library (`CreateParams::configuration`).
+The serial `ready_pattern` is a library feature, not a CLI flag, for the
+same reason.
+
+D-11 **`boot` requires `--kernel` or `--iso`.** Disk-image boots stay with
+`create`/`start`. A `--disk` value cannot contain ',' (use the library API).
+
+D-12 **Logs moved to stderr; `-q`/`-v` apply before services start.** Needed
+for REQ-OSD-062, and it also keeps `create`'s printed VM ID clean.
+
+D-13 **Monitor threads wake on shutdown** (condition variable instead of
+sleep). `VMManager` waited out a 5 s poll and `ResourceManager` 10 s, so
+every CLI command took ~10 s to exit; now ~20 ms.
+
+D-14 **Relay endpoints are generic** (`unix:` or `vsock:` on either side)
+rather than a fixed vsock→unix direction. This covers guest→host services
+(e.g. a local inference or RPC service) and host→guest services (e.g. SSH over vsock with no guest
+network), and makes the full listen→connect path testable over AF_UNIX on
+hosts without vsock loopback.
+
+## Verification (2026-12-23, this machine)
+
+- gcc 15.2 and clang-18: `test_vm_domain` 79, `test_process_domain` 20,
+  `test_qemu_argv` 22, `test_boot_options` 6, `test_vsock_relay` 4 — all pass.
+  System clang 21 cannot build the pinned `fmt` (pre-existing, unrelated).
+- `test_os_dev_boot` with Alpine 3.21 `vmlinuz-virt` + `initramfs-virt`
+  (TCG; this sandbox cannot open `/dev/kvm`): both pass.
+- CLI: booted Alpine with `--serial unix:SOCK --port-fwd 18080:80`; drove
+  the guest shell over the socket (`echo MARK-$((6*7)); uname -sr` →
+  `MARK-42`, `Linux 6.12.115-0-virt`); the forward listened on
+  127.0.0.1:18080 only.
+- Release build with CI flags: library, CLI, relay, examples all build.
+  CI's dry-run smoke step run locally: passes.
+- **Not verified**: a guest↔host vsock round trip through the relay (no
+  vsock client in the Alpine test initramfs); the gcc-15 container job
+  itself (not run here; its tests do not need QEMU by design).
+- libssh-dev is not installed on this machine; builds used a copy unpacked
+  into the session scratchpad. `sudo apt install libssh-dev` makes that
+  unnecessary.
+
+## Open for the owner
+
+1. Push these local commits when reviewed.
+2. Image-based VMs through `VMManager` still never get a disk path
+   (`QemuOptions::disk_image_path` is never set) — pre-existing, out of scope.
+3. QMP control socket and `node/` parity remain next steps (plan decisions 1, 5).
