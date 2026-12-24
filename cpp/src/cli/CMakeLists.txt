@@ -4,6 +4,7 @@
 add_executable(scratchpad-cli
     main.cpp
     scratchpad_cli.cpp
+    boot_options.cpp
 )
 
 # Link with scratchpad library

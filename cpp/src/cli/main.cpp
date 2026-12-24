@@ -3,12 +3,21 @@
 
 #include <iostream>
 #include <exception>
+#include <string>
 
 int main(int argc, char* argv[]) {
     try {
         // Initialize logging for CLI
         scratchpad::Logger& logger = scratchpad::Logger::instance();
         logger.set_level(scratchpad::LogLevel::Info);
+        
+        // Apply -q/-v before the services are built, so their start-up
+        // messages honour it too (ScratchpadCLI::run() parses them again).
+        for (int i = 1; i < argc; ++i) {
+            std::string arg = argv[i];
+            if (arg == "-q" || arg == "--quiet") logger.set_level(scratchpad::LogLevel::Error);
+            if (arg == "-v" || arg == "--verbose") logger.set_level(scratchpad::LogLevel::Debug);
+        }
         
         // Create and run CLI
         scratchpad::cli::ScratchpadCLI cli;

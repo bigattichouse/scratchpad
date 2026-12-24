@@ -255,6 +255,9 @@ bool VMConfiguration::validate() const {
 
 namespace {
 
+// sockaddr_un::sun_path is 108 bytes on Linux, including the terminating NUL.
+constexpr size_t MAX_UNIX_SOCKET_PATH = 107;
+
 bool is_channel_name_char(char c) {
     return std::isalnum(static_cast<unsigned char>(c)) || c == '.' || c == '_' || c == '-';
 }
@@ -360,6 +363,9 @@ void VMConfiguration::collect_os_dev_errors(std::vector<std::string>& errors) co
         }
         if (channel.host_socket_path.empty()) {
             errors.push_back("Virtio-serial channel needs a host socket path");
+        } else if (channel.host_socket_path.size() > MAX_UNIX_SOCKET_PATH) {
+            errors.push_back("Socket path is longer than 107 bytes (AF_UNIX limit): " +
+                             channel.host_socket_path);
         }
         if (channel.wait_for_client && !channel.is_server) {
             errors.push_back("wait_for_client needs is_server");
@@ -381,6 +387,10 @@ void VMConfiguration::collect_os_dev_errors(std::vector<std::string>& errors) co
                 // The legacy -serial syntax has no escape for ','.
                 if (serial.path.find(',') != std::string::npos) {
                     errors.push_back("Serial path cannot contain ','");
+                }
+                if (serial.mode == SerialMode::UnixSocket && serial.path.size() > MAX_UNIX_SOCKET_PATH) {
+                    errors.push_back("Socket path is longer than 107 bytes (AF_UNIX limit): " +
+                                     serial.path);
                 }
                 break;
             case SerialMode::TcpSocket:

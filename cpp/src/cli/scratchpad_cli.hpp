@@ -41,6 +41,7 @@ private:
 
     // Command handlers
     int handle_create(const std::vector<std::string>& args);
+    int handle_boot(const std::vector<std::string>& args);
     int handle_start(const std::vector<std::string>& args);
     int handle_stop(const std::vector<std::string>& args);
     int handle_restart(const std::vector<std::string>& args);

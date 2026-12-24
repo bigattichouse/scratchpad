@@ -143,6 +143,10 @@ TEST_F(OsDevConfigurationTest, VirtioSerialRules) {
     no_socket.add_channel(VirtioChannel::virtio_serial("p", ""));
     EXPECT_NE(errors_of(no_socket).find("host socket path"), std::string::npos);
 
+    auto long_path = direct();
+    long_path.add_channel(VirtioChannel::virtio_serial("p", "/" + std::string(107, 's')));
+    EXPECT_NE(errors_of(long_path).find("107 bytes"), std::string::npos);
+
     auto wait_client = direct();
     wait_client.add_channel(VirtioChannel::virtio_serial("p", "/tmp/a.sock", false, true));
     EXPECT_NE(errors_of(wait_client).find("wait_for_client needs is_server"), std::string::npos);
@@ -152,6 +156,9 @@ TEST_F(OsDevConfigurationTest, SerialRules) {
     auto config = direct();
     config.set_serial_configuration({.mode = SerialMode::UnixSocket, .path = "/tmp/a,b.sock"});
     EXPECT_NE(errors_of(config).find("cannot contain ','"), std::string::npos);
+
+    config.set_serial_configuration({.mode = SerialMode::UnixSocket, .path = "/" + std::string(107, 's')});
+    EXPECT_NE(errors_of(config).find("107 bytes"), std::string::npos);
 
     config.set_serial_configuration({.mode = SerialMode::TcpSocket});
     EXPECT_NE(errors_of(config).find("needs a port"), std::string::npos);

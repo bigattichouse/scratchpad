@@ -7,8 +7,9 @@
 namespace scratchpad {
 
 Logger::Logger() {
-    // Create default console logger
-    auto console_sink = std::make_shared<spdlog::sinks::stdout_color_sink_mt>();
+    // Create default console logger. Diagnostics go to stderr so that
+    // stdout carries only command output (VM IDs, --dry-run command lines).
+    auto console_sink = std::make_shared<spdlog::sinks::stderr_color_sink_mt>();
     console_sink->set_level(spdlog::level::info);
     
     logger_ = std::make_shared<spdlog::logger>("scratchpad", console_sink);

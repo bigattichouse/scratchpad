@@ -1,4 +1,5 @@
 #include "scratchpad_cli.hpp"
+#include "boot_options.hpp"
 #include "service_factory.hpp"
 #include "scratchpad/errors.hpp"
 
@@ -8,6 +9,8 @@
 #include <algorithm>
 #include <signal.h>
 #include <regex>
+#include <cstring>
+#include <unistd.h>
 
 namespace scratchpad::cli {
 
@@ -137,6 +140,55 @@ int ScratchpadCLI::handle_create(const std::vector<std::string>& args) {
     }
     
     return 0;
+}
+
+int ScratchpadCLI::handle_boot(const std::vector<std::string>& args) {
+    if (args.empty() || args[0] == "--help") {
+        for (const auto& line : boot_usage()) std::cerr << line << std::endl;
+        return args.empty() ? 1 : 0;
+    }
+    
+    BootRequest request;
+    try {
+        request = parse_boot_args(args);
+    } catch (const std::invalid_argument& e) {
+        std::cerr << "Error: " << e.what() << std::endl;
+        std::cerr << "Run 'scratchpad boot --help' for usage." << std::endl;
+        return 1;
+    }
+    request.config.validate();
+    
+    infrastructure::QemuAdapter adapter;
+    auto options = infrastructure::QemuOptions::create_for_vm(request.config);
+    options.extra_args = request.extra_args;
+    auto argv = adapter.build_command_line(request.config, options);
+    auto problems = adapter.check_launch_requirements(request.config);
+    
+    if (request.dry_run) {
+        for (const auto& problem : problems) std::cerr << "Warning: " << problem << std::endl;
+        std::cout << shell_quote_command(argv) << std::endl;
+        return 0;
+    }
+    
+    if (!problems.empty()) {
+        for (const auto& problem : problems) std::cerr << "Error: " << problem << std::endl;
+        return 1;
+    }
+    
+    if (!quiet_mode_) {
+        std::cerr << "Booting " << request.config.boot_config().kernel_path
+                  << request.config.boot_config().iso_path << " (Ctrl-A x to quit)" << std::endl;
+    }
+    std::cout.flush();
+    
+    // Replace this process with QEMU so it owns the terminal and signals
+    // directly; nothing here needs to outlive it.
+    std::vector<char*> c_argv;
+    for (auto& arg : argv) c_argv.push_back(arg.data());
+    c_argv.push_back(nullptr);
+    ::execv(c_argv[0], c_argv.data());
+    std::cerr << "Error: failed to run " << argv[0] << ": " << std::strerror(errno) << std::endl;
+    return 1;
 }
 
 int ScratchpadCLI::handle_start(const std::vector<std::string>& args) {
@@ -451,6 +503,13 @@ void ScratchpadCLI::register_commands() {
         "Create a new VM from an image",
         [this](const auto& args) { return handle_create(args); },
         {"scratchpad create <image-name> [--memory <size>] [--disk <size>] [--cpus <count>]"}
+    };
+    
+    commands_["boot"] = {
+        "boot",
+        "Boot a kernel or ISO in the foreground (OS development)",
+        [this](const auto& args) { return handle_boot(args); },
+        boot_usage()
     };
     
     commands_["start"] = {
