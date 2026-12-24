@@ -145,9 +145,11 @@ The system follows Domain-Driven Design (DDD) principles with clear separation o
 ### 🔄 Infrastructure Layer (HEADERS EXIST, IMPLEMENTATIONS NEEDED)
 
 #### QEMU Adapter
-- **Location**: `include/scratchpad/infrastructure/qemu/qemu_adapter.hpp`
-- **Status**: 🔄 **INTERFACE DESIGNED, IMPLEMENTATION NEEDED**
-- **Features**: QEMU process spawning, monitoring, command generation
+- **Location**: `src/lib/infrastructure/qemu/qemu_adapter.hpp` (private to the library)
+- **Status**: ✅ **IMPLEMENTED** (Phase 7, Dec 23, 2026). Before Phase 7 the
+  adapter generated command lines only; nothing spawned QEMU (see Phase 7).
+- **Features**: command generation (incl. OS-dev options), argv-based process
+  execution, launch / liveness / terminate
 
 #### SSH Client  
 - **Location**: `include/scratchpad/infrastructure/ssh/ssh_client.hpp`  
@@ -526,3 +528,41 @@ the only one that catches this class of accidental transitive linkage.
 clone has no manifest and `npm install` cannot work for the Node
 implementation. CI therefore only syntax-checks `node/*.js`. This predates the
 build restoration and needs a separate decision.
+
+### ✅ Phase 7: OS Development Support (COMPLETED - Dec 23, 2026)
+
+Design: `spec/os-dev-design.md`; plan: `spec/os-dev-plan.md`; requirements and
+decisions: `spec/os-dev-log.md`.
+
+- **M1** — no shell strings: `qemu-img` and the QEMU version probe run through
+  `posix_spawnp` with argv vectors; host paths in QEMU option lists escape
+  `,`; `QemuOptions::extra_args` is emitted.
+- **M2/M3** — `VMConfiguration` gains boot (disk / direct kernel+initrd / ISO,
+  BIOS or UEFI pflash), extra disks (virtio, ide, nvme, sata, usb), network
+  modes (none / user / user-restricted) with port forwards, vsock and
+  virtio-serial channels, serial modes, machine type, CPU model and optional
+  devices. All validated.
+- **M4** — real process control. **Correction to earlier phases:**
+  `QemuProcess::start()/stop()` were placeholders and `VMManagerImpl` built a
+  `QemuProcess` with PID 0 (rejected by its constructor), so `start_vm()`
+  always threw and no VM was ever launched by the C++ library. QEMU is now
+  launched with `QemuAdapter::launch()`, liveness-checked, and stopped with
+  SIGTERM/SIGKILL. SSH-less VMs skip SSH and can wait on a serial regex.
+- **M5** — `scratchpad boot ... [--dry-run]` (foreground; see README).
+- **Tool** — `tools/vsock-unix-relay` (optional, Linux): relays
+  `vsock:CID:PORT` and `unix:PATH` stream endpoints.
+
+Fixed along the way: `-netdev none` (invalid; now `-nic none`); host forwards
+and VNC bound to all interfaces (now 127.0.0.1); allocated SSH port never
+reached the QEMU options; VM ID mismatch between `create_vm`'s map key and the
+VM; KVM chosen when `/dev/kvm` exists but is not accessible; every CLI command
+waited ~10 s at exit for monitor threads; logs on stdout (now stderr).
+
+New green test targets: `test_qemu_argv` (22), `test_boot_options` (6),
+`test_vsock_relay` (4), `test_os_dev_boot` (2, opt-in: set
+`SCRATCHPAD_TEST_KERNEL`/`SCRATCHPAD_TEST_INITRD`; skips otherwise), plus 13
+OS-dev validation tests in `test_vm_domain` (now 79).
+
+**Still open**: nothing sets `QemuOptions::disk_image_path` for image-based
+VMs created through `VMManager` (the cloud-image path never had a working
+disk hookup); `node/` parity is deferred (plan decision 1); QMP is a next step.

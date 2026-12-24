@@ -49,6 +49,16 @@ add_subdirectory(src/lib)
 # CLI target
 add_subdirectory(src/cli)
 
+# Optional host-side helper for vsock channels (Linux only)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    option(BUILD_VSOCK_RELAY "Build the vsock-unix-relay helper" ON)
+else()
+    set(BUILD_VSOCK_RELAY OFF)
+endif()
+if(BUILD_VSOCK_RELAY)
+    add_subdirectory(tools/vsock-unix-relay)
+endif()
+
 # Tests
 if(BUILD_TESTING)
     add_subdirectory(tests)

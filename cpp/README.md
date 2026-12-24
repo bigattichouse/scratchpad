@@ -23,19 +23,25 @@ This C++ implementation provides both a standalone executable and a linkable lib
 ```bash
 cd cpp
 cmake -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON -B build
-cmake --build build --target test_vm_domain test_process_domain -j$(nproc)
+cmake --build build --target test_vm_domain test_process_domain test_qemu_argv \
+    test_boot_options test_vsock_relay test_os_dev_boot -j$(nproc)
 
-./build/tests/unit/domain/test_vm_domain      # 66/66
-./build/tests/unit/domain/test_process_domain # 20/20
+./build/tests/unit/domain/test_vm_domain           # 79/79
+./build/tests/unit/domain/test_process_domain      # 20/20
+./build/tests/unit/infrastructure/test_qemu_argv   # 22/22
+./build/tests/unit/cli/test_boot_options           # 6/6
+./build/tests/unit/tools/test_vsock_relay          # 4/4
+./build/tests/unit/application/test_os_dev_boot    # skips unless SCRATCHPAD_TEST_KERNEL is set
 ```
 
 See [tests/README.md](tests/README.md) for detailed testing documentation.
 
 ### Current test status
 
-**Passing (86 tests):** `test_vm_domain` (VMId, VMConfiguration,
-VirtualMachine) and `test_process_domain` (QemuProcess), both linked against
-the full library.
+**Passing (131 tests):** `test_vm_domain` (VMId, VMConfiguration,
+VirtualMachine, OS-dev validation), `test_process_domain` (QemuProcess),
+`test_qemu_argv`, `test_boot_options`, `test_vsock_relay`, and the opt-in
+`test_os_dev_boot` (2 more when a test kernel is given).
 
 **Not currently building:** `test_communication_domain`,
 `test_resource_manager`, `test_image_manager`, `test_config_and_errors`,

@@ -106,11 +106,56 @@ VM_ID=$(./build/bin/scratchpad create ubuntu-22.04)
 > [cpp/README.md](cpp/README.md#current-test-status) before enabling
 > `-DBUILD_TESTING=ON`.
 
+## OS Development / Direct Boot
+
+`scratchpad boot` runs a kernel (or ISO) under QEMU in the foreground, with
+no SSH and no cloud image. It is for building and testing your own kernels,
+initramfs images and minimal systems.
+
+```bash
+# Boot a kernel + initramfs; the serial console is this terminal (Ctrl-A x quits)
+scratchpad boot --kernel bzImage --initrd initramfs.cpio.zst --append "console=ttyS0"
+
+# Reach a web and an SSH server in the guest from the host, with no outbound
+# network for the guest ("restricted"); forwards bind 127.0.0.1
+scratchpad boot --kernel bzImage --initrd initrd --append "console=ttyS0" \
+  --port-fwd 8080:80 --port-fwd 2222:22
+
+# Drive the console from a script instead of the terminal
+scratchpad boot --kernel bzImage --initrd initrd --append "console=ttyS0" \
+  --serial unix:/tmp/vm-console.sock
+
+# Host<->guest channels without TCP/IP, extra disks, optional devices
+scratchpad boot --kernel bzImage --vsock 42 \
+  --virtio-serial org.example.ctl:/tmp/ctl.sock,server \
+  --disk data.qcow2 --disk stick.raw,format=raw,if=usb --rng
+
+# Print the exact QEMU command line and exit
+scratchpad boot --kernel bzImage --dry-run
+```
+
+Networking is off unless `--net` or `--port-fwd` is given. Run
+`scratchpad boot --help` for every flag. From C++, the same options are on
+`VMConfiguration` (`create_direct_boot()`, `set_boot_configuration()`,
+`add_disk()`, `add_channel()`, `set_serial_configuration()`,
+`set_machine_configuration()`), and `VMManager::CreateParams::configuration`
+starts such VMs in the background, optionally waiting for a serial regex.
+
+`vsock-unix-relay` (built on Linux) bridges vsock and Unix sockets, e.g. to
+let a guest reach a host service:
+
+```bash
+vsock-unix-relay --listen vsock:any:5000 --connect unix:/run/service.sock
+```
+
 ## Available Commands
 
 ### C++ CLI Commands
 
 ```bash
+# OS development (direct kernel/ISO boot, foreground)
+./scratchpad boot --kernel <bzImage> [--initrd <file>] [--append <cmdline>] [--dry-run]
+
 # VM Management
 scratchpad create <image>           # Create VM from image
 scratchpad start <vm-id>           # Start VM

@@ -5,12 +5,16 @@ A comprehensive test suite for the Scratchpad VM management system, ensuring rel
 > ## ⚠️ Build status
 >
 > Part of this suite was written ahead of the implementation and asserts against
-> code that was never built. Two targets pass today; the rest do not compile.
+> code that was never built. Six targets pass today; the rest do not compile.
 >
 > | Target | Status |
 > |---|---|
-> | `test_vm_domain` (VMId, VMConfiguration, VirtualMachine) | ✅ 66/66 passing |
+> | `test_vm_domain` (VMId, VMConfiguration, VirtualMachine, OS-dev validation) | ✅ 79/79 passing |
 > | `test_process_domain` (QemuProcess) | ✅ 20/20 passing |
+> | `test_qemu_argv` (QEMU argv generation, process helpers; no QEMU needed) | ✅ 22/22 passing |
+> | `test_boot_options` (`scratchpad boot` parsing) | ✅ 6/6 passing |
+> | `test_vsock_relay` (tools/vsock-unix-relay) | ✅ 4/4 passing |
+> | `test_os_dev_boot` (real SSH-less boot; opt-in via `SCRATCHPAD_TEST_KERNEL`) | ✅ 2/2, skipped by default |
 > | `test_communication_domain` | ❌ ~197 errors |
 > | `test_resource_manager` | ❌ ~124 errors |
 > | `test_image_manager` | ❌ ~95 errors |
@@ -19,9 +23,15 @@ A comprehensive test suite for the Scratchpad VM management system, ensuring rel
 >
 > ```bash
 > cmake -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON -B build
-> cmake --build build --target test_vm_domain test_process_domain -j$(nproc)
+> cmake --build build --target test_vm_domain test_process_domain test_qemu_argv \
+>     test_boot_options test_vsock_relay test_os_dev_boot -j$(nproc)
 > ./build/tests/unit/domain/test_vm_domain
 > ./build/tests/unit/domain/test_process_domain
+> ./build/tests/unit/infrastructure/test_qemu_argv
+> ./build/tests/unit/cli/test_boot_options
+> ./build/tests/unit/tools/test_vsock_relay
+> SCRATCHPAD_TEST_KERNEL=vmlinuz-virt SCRATCHPAD_TEST_INITRD=initramfs-virt \
+>     ./build/tests/unit/application/test_os_dev_boot
 > ```
 >
 > ### What the remaining failures actually are

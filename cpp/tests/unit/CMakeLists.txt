@@ -10,3 +10,6 @@ add_subdirectory(application)
 add_subdirectory(infrastructure)
 # CLI tests
 add_subdirectory(cli)
+
+# Tool tests
+add_subdirectory(tools)

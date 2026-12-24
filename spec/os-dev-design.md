@@ -1,6 +1,6 @@
 # Scratchpad — Generic OS Development Support (Design)
 
-Status: **Draft — Design only (no implementation yet).**  
+Status: **Implemented (cpp/) 2026-12-23** — deviations are recorded in [os-dev-log.md](os-dev-log.md).  
 Scope: `cpp/` (primary) and `node/` (parity subset).  
 Compatibility: Additive and backwards-compatible with existing cloud-image / SSH workflows.
 

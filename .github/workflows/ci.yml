@@ -65,6 +65,7 @@ jobs:
         run: |
           set -eux
           test -x build/bin/scratchpad
+          test -x build/bin/vsock-unix-relay
           test -f build/lib/libscratchpad.so
           test -f build/lib/libscratchpad.a
           test -x build/examples/basic_usage_example
@@ -82,7 +83,23 @@ jobs:
           ./build/bin/scratchpad --quiet resources
           ./build/bin/scratchpad --quiet list
 
-      # Only the two green targets are built by name. The rest of the suite
+      # `boot --dry-run` validates the configuration and prints the QEMU
+      # command line without starting QEMU. stdout must hold only that line.
+      - name: CLI boot dry-run smoke test
+        run: |
+          set -eux
+          : > stub-kernel
+          out=$(./build/bin/scratchpad --quiet boot --kernel stub-kernel \
+                  --append "console=ttyS0" --port-fwd 8080:80 --dry-run)
+          echo "$out"
+          test "$(printf '%s\n' "$out" | wc -l)" -eq 1
+          echo "$out" | grep -q -- "-kernel stub-kernel"
+          echo "$out" | grep -q -- "restrict=on,hostfwd=tcp:127.0.0.1:8080-:80"
+          if ./build/bin/scratchpad --quiet boot --kernel missing-kernel --dry-run; then
+            echo "a missing kernel must be rejected"; exit 1
+          fi
+
+      # Only the green targets are built by name. The rest of the suite
       # does not compile yet -- see cpp/tests/README.md for the triage. Add
       # targets here as they are brought back.
       - name: Configure (tests)
@@ -98,13 +115,19 @@ jobs:
       - name: Build tests
         run: >
           cmake --build build-tests --parallel
-          --target test_vm_domain test_process_domain
+          --target test_vm_domain test_process_domain test_qemu_argv
+          test_boot_options test_vsock_relay test_os_dev_boot
 
       - name: Run tests
         run: |
           set -eux
           ./build-tests/tests/unit/domain/test_vm_domain
           ./build-tests/tests/unit/domain/test_process_domain
+          ./build-tests/tests/unit/infrastructure/test_qemu_argv
+          ./build-tests/tests/unit/cli/test_boot_options
+          ./build-tests/tests/unit/tools/test_vsock_relay
+          # Skips unless SCRATCHPAD_TEST_KERNEL names a bootable kernel.
+          ./build-tests/tests/unit/application/test_os_dev_boot
 
   # Ubuntu 26.04 runners are not available yet, so GCC 15 is exercised in a
   # container instead. This is the toolchain from the original bug report, and
@@ -143,9 +166,14 @@ jobs:
           cmake -S cpp -B build-tests -G Ninja \
             -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON -DBUILD_EXAMPLES=OFF
           cmake --build build-tests --parallel \
-            --target test_vm_domain test_process_domain
+            --target test_vm_domain test_process_domain test_qemu_argv \
+            test_boot_options test_vsock_relay
           ./build-tests/tests/unit/domain/test_vm_domain
           ./build-tests/tests/unit/domain/test_process_domain
+          # No QEMU in this container: the argv tests pin the executable path.
+          ./build-tests/tests/unit/infrastructure/test_qemu_argv
+          ./build-tests/tests/unit/cli/test_boot_options
+          ./build-tests/tests/unit/tools/test_vsock_relay
 
   node:
     name: Node.js

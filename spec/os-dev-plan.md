@@ -1,6 +1,6 @@
 # Scratchpad — Generic OS Development Implementation Plan
 
-Status: **Draft — awaiting review before editing code.**  
+Status: **M1–M6 implemented 2026-12-23 (local commits, not pushed) — see [os-dev-log.md](os-dev-log.md) for decisions and deviations.**  
 Design reference: [os-dev-design.md](os-dev-design.md).  
 CI baseline: `gcc-13`, `gcc-14`, `gcc-15`, `clang-18`, `test_vm_domain`, `test_process_domain`, and `node --check node/*.js` must stay green on every milestone.
 
