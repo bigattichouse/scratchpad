@@ -63,6 +63,13 @@ public:
         std::optional<std::string> work_directory;
         NetworkConfiguration network_config{};
         bool auto_start = false;
+        // When set, this configuration is used as given (direct boot,
+        // channels, serial, SSH-less VMs) and image_name, memory,
+        // disk_size and cpu_cores are ignored. Its VM ID is replaced by
+        // the generated one.
+        std::optional<VMConfiguration> configuration;
+        // Where QEMU's own stdout/stderr go; empty means /dev/null.
+        std::string qemu_log_path;
     };
 
     /**

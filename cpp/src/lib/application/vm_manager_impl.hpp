@@ -1,5 +1,7 @@
 #pragma once
 
+#include <condition_variable>
+
 #include "scratchpad/vm_manager.hpp"
 #include "scratchpad/domain/vm/virtual_machine.hpp"
 #include "scratchpad/domain/process/qemu_process.hpp"
@@ -60,6 +62,7 @@ private:
         std::unique_ptr<VirtualMachine> vm;
         std::unique_ptr<QemuProcess> process;
         std::unique_ptr<SSHConnection> ssh_connection;
+        std::string qemu_log_path;
         std::shared_mutex state_mutex;
         
         VMState(std::unique_ptr<VirtualMachine> vm_ptr)
@@ -76,6 +79,8 @@ private:
     void start_qemu_process(VMState& state);
     void stop_qemu_process(VMState& state);
     void establish_ssh_connection(VMState& state);
+    void wait_for_guest_ready(VMState& state);
+    void ensure_ssh_enabled(const VMState& state) const;
     void close_ssh_connection(VMState& state);
 
     // Resource allocation
@@ -112,6 +117,8 @@ private:
     // Monitoring
     std::atomic<bool> monitoring_active_{false};
     std::thread monitoring_thread_;
+    std::mutex monitoring_wake_mutex_;
+    std::condition_variable monitoring_wake_;  // Lets shutdown interrupt the poll sleep
     
     // Configuration
     PortNumber base_ssh_port_{22000};

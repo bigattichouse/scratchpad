@@ -8,6 +8,7 @@
 #include <shared_mutex>
 #include <atomic>
 #include <thread>
+#include <condition_variable>
 
 namespace scratchpad {
 
@@ -135,6 +136,8 @@ private:
     std::mutex callback_mutex_;
     std::atomic<bool> monitoring_active_{false};
     std::thread monitoring_thread_;
+    std::mutex monitoring_wake_mutex_;
+    std::condition_variable monitoring_wake_;  // Lets shutdown interrupt the poll sleep
     
     // Configuration
     std::chrono::milliseconds monitoring_interval_{10000}; // 10 seconds

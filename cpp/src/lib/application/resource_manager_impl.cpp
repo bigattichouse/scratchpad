@@ -451,7 +451,11 @@ void ResourceManagerImpl::start_monitoring_thread() {
 }
 
 void ResourceManagerImpl::stop_monitoring_thread() {
-    monitoring_active_ = false;
+    {
+        std::lock_guard lock(monitoring_wake_mutex_);
+        monitoring_active_ = false;
+    }
+    monitoring_wake_.notify_all();
     if (monitoring_thread_.joinable()) {
         monitoring_thread_.join();
     }
@@ -466,7 +470,8 @@ void ResourceManagerImpl::monitor_resources() {
             logger_.error("Error in resource monitoring thread: {}", e.what());
         }
         
-        std::this_thread::sleep_for(monitoring_interval_);
+        std::unique_lock lock(monitoring_wake_mutex_);
+        monitoring_wake_.wait_for(lock, monitoring_interval_, [this] { return !monitoring_active_.load(); });
     }
 }
 

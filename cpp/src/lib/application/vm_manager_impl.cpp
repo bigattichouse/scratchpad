@@ -5,7 +5,24 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <fstream>
 #include <random>
+#include <regex>
+#include <sstream>
+#include <sys/wait.h>
+
+namespace {
+// How long QEMU must stay alive after launch to count as started. Bad
+// flags, missing files and locked disks make it exit well within this.
+constexpr std::chrono::milliseconds STARTUP_LIVENESS_WINDOW{1000};
+constexpr std::chrono::milliseconds READY_POLL_INTERVAL{100};
+
+std::string describe_wait_status(int status) {
+    if (WIFEXITED(status)) return "exit code " + std::to_string(WEXITSTATUS(status));
+    if (WIFSIGNALED(status)) return "signal " + std::to_string(WTERMSIG(status));
+    return "status " + std::to_string(status);
+}
+} // namespace
 
 namespace scratchpad {
 
@@ -55,26 +72,36 @@ VMManagerImpl::~VMManagerImpl() {
 }
 
 VMId VMManagerImpl::create_vm(const CreateParams& params) {
-    logger_.info("Creating VM with image: {}", params.image_name);
-    
-    validate_create_params(params);
-    validate_resource_requirements(params);
-    
     // Generate unique VM ID
     VMId vm_id = VMId::generate();
     
-    // Build VM configuration
-    VMConfiguration config = build_vm_configuration(params);
+    VMConfiguration config;
+    if (params.configuration) {
+        logger_.info("Creating VM from a supplied configuration");
+        config = *params.configuration;
+        config.set_vm_id(vm_id);
+        config.validate();
+    } else {
+        logger_.info("Creating VM with image: {}", params.image_name);
+        validate_create_params(params);
+        validate_resource_requirements(params);
+        config = build_vm_configuration(params);
+        // The map key and the VM's own ID must agree.
+        config.set_vm_id(vm_id);
+    }
     
-    // Allocate SSH port and configure it
-    PortNumber ssh_port = allocate_ssh_port();
-    NetworkConfiguration net_config = config.network_config();
-    net_config.ssh_port = ssh_port;
-    config.set_network_configuration(net_config);
+    // Allocate SSH port and configure it (SSH-less VMs need none)
+    if (config.ssh_enabled()) {
+        PortNumber ssh_port = allocate_ssh_port();
+        NetworkConfiguration net_config = config.network_config();
+        net_config.ssh_port = ssh_port;
+        config.set_network_configuration(net_config);
+    }
     
     // Create VM entity (VMConfiguration already contains VMId)
     auto vm = std::make_unique<VirtualMachine>(config);
     auto vm_state = std::make_unique<VMState>(std::move(vm));
+    vm_state->qemu_log_path = params.qemu_log_path;
     
     {
         std::unique_lock lock(vms_mutex_);
@@ -136,7 +163,11 @@ void VMManagerImpl::start_vm(const VMId& vm_id) {
         notify_status_change(vm_id, VMStatus::Stopped, VMStatus::Starting);
         
         start_qemu_process(*state);
-        establish_ssh_connection(*state);
+        if (state->vm->configuration().ssh_enabled()) {
+            establish_ssh_connection(*state);
+        } else {
+            wait_for_guest_ready(*state);
+        }
         
         state->vm->set_status(VMStatus::Running);
         notify_status_change(vm_id, VMStatus::Starting, VMStatus::Running);
@@ -268,6 +299,7 @@ CommandResult VMManagerImpl::execute_command(const VMId& vm_id, const ExecutePar
     
     VMState* state = find_vm_state(vm_id);
     std::shared_lock state_lock(state->state_mutex);
+    ensure_ssh_enabled(*state);
     
     if (!state->ssh_connection || !state->ssh_connection->is_connected()) {
         THROW_SSH_ERROR(ErrorCode::SSHConnectionFailed, 
@@ -292,6 +324,7 @@ void VMManagerImpl::copy_file_to_vm(const VMId& vm_id, const CopyParams& params)
     
     VMState* state = find_vm_state(vm_id);
     std::shared_lock state_lock(state->state_mutex);
+    ensure_ssh_enabled(*state);
     
     if (!state->ssh_connection || !state->ssh_connection->is_connected()) {
         THROW_SSH_ERROR(ErrorCode::SSHConnectionFailed, 
@@ -310,6 +343,7 @@ void VMManagerImpl::copy_file_from_vm(const VMId& vm_id, const CopyParams& param
     
     VMState* state = find_vm_state(vm_id);
     std::shared_lock state_lock(state->state_mutex);
+    ensure_ssh_enabled(*state);
     
     if (!state->ssh_connection || !state->ssh_connection->is_connected()) {
         THROW_SSH_ERROR(ErrorCode::SSHConnectionFailed, 
@@ -394,21 +428,89 @@ void VMManagerImpl::cleanup_vm_resources(const VMId& vm_id) {
 void VMManagerImpl::start_qemu_process(VMState& state) {
     logger_.debug("Starting QEMU process for VM: {}", state.vm->id().value());
     
-    auto qemu_options = qemu_adapter_->build_options(state.vm->configuration());
-    auto command_line = qemu_adapter_->build_command_line(state.vm->configuration(), qemu_options);
+    const auto& config = state.vm->configuration();
+    auto problems = qemu_adapter_->check_launch_requirements(config);
+    if (!problems.empty()) {
+        std::string message = "Cannot launch VM";
+        for (const auto& problem : problems) message += "; " + problem;
+        THROW_VM_ERROR(ErrorCode::VMStartupFailed, message, config.vm_id().value());
+    }
     
-    state.process = std::make_unique<QemuProcess>(state.vm->id(), command_line);
-    state.process->start();
+    auto qemu_options = qemu_adapter_->build_options(config);
+    auto command_line = qemu_adapter_->build_command_line(config, qemu_options);
     
-    // Wait for QEMU to start up
-    std::this_thread::sleep_for(std::chrono::milliseconds(2000));
+    ProcessId pid = infrastructure::QemuAdapter::launch(command_line, state.qemu_log_path);
+    state.process = std::make_unique<QemuProcess>(pid, command_line);
+    
+    // Liveness check: QEMU rejects bad flags and missing files by exiting
+    // at once, so a process that survives this window has started.
+    auto deadline = std::chrono::steady_clock::now() + STARTUP_LIVENESS_WINDOW;
+    int exit_status = 0;
+    while (std::chrono::steady_clock::now() < deadline) {
+        if (!infrastructure::QemuAdapter::is_process_alive(pid, &exit_status)) {
+            state.process->set_status(ProcessStatus::Exited);
+            state.process.reset();
+            std::string where = state.qemu_log_path.empty()
+                ? " (set CreateParams::qemu_log_path to capture its output)"
+                : " (see " + state.qemu_log_path + ")";
+            THROW_VM_ERROR(ErrorCode::VMStartupFailed,
+                           "QEMU exited during startup (" + describe_wait_status(exit_status) + ")" + where,
+                           config.vm_id().value());
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    state.process->set_status(ProcessStatus::Running);
+}
+
+void VMManagerImpl::wait_for_guest_ready(VMState& state) {
+    const auto& serial = state.vm->configuration().serial_config();
+    if (!serial || serial->ready_pattern.empty()) {
+        return; // Process liveness (checked at launch) is the only readiness signal
+    }
+    
+    // validate() guarantees File mode when a ready pattern is set.
+    const std::regex pattern(serial->ready_pattern, std::regex::ECMAScript);
+    const auto deadline = std::chrono::steady_clock::now() + serial->ready_timeout;
+    while (std::chrono::steady_clock::now() < deadline) {
+        if (!infrastructure::QemuAdapter::is_process_alive(state.process->process_id())) {
+            THROW_VM_ERROR(ErrorCode::VMStartupFailed,
+                           "QEMU exited before the guest became ready", state.vm->id().value());
+        }
+        std::ifstream log(serial->path);
+        if (log) {
+            std::stringstream contents;
+            contents << log.rdbuf();
+            if (std::regex_search(contents.str(), pattern)) {
+                logger_.debug("Guest ready (serial matched '{}'): {}", serial->ready_pattern,
+                              state.vm->id().value());
+                return;
+            }
+        }
+        std::this_thread::sleep_for(READY_POLL_INTERVAL);
+    }
+    THROW_VM_ERROR(ErrorCode::VMStartupFailed,
+                   "Timed out waiting for serial output matching '" + serial->ready_pattern + "' in " +
+                   serial->path,
+                   state.vm->id().value());
 }
 
 void VMManagerImpl::stop_qemu_process(VMState& state) {
     if (state.process) {
         logger_.debug("Stopping QEMU process for VM: {}", state.vm->id().value());
-        state.process->stop();
+        // No SSH poweroff: a signal works for every guest, SSH or not.
+        bool killed = infrastructure::QemuAdapter::terminate(state.process->process_id());
+        if (!state.process->is_stopped()) {
+            state.process->set_status(killed ? ProcessStatus::Killed : ProcessStatus::Exited);
+        }
         state.process.reset();
+    }
+}
+
+void VMManagerImpl::ensure_ssh_enabled(const VMState& state) const {
+    if (!state.vm->configuration().ssh_enabled()) {
+        THROW_VM_ERROR(ErrorCode::InvalidArgument,
+                       "VM was created without SSH; use its serial console or a virtio channel",
+                       state.vm->id().value());
     }
 }
 
@@ -490,7 +592,11 @@ void VMManagerImpl::start_monitoring_thread() {
 }
 
 void VMManagerImpl::stop_monitoring_thread() {
-    monitoring_active_ = false;
+    {
+        std::lock_guard lock(monitoring_wake_mutex_);
+        monitoring_active_ = false;
+    }
+    monitoring_wake_.notify_all();
     if (monitoring_thread_.joinable()) {
         monitoring_thread_.join();
     }
@@ -517,7 +623,10 @@ void VMManagerImpl::monitor_vm_status() {
                 
                 // Check if QEMU process is still running
                 if (state->vm->status() == VMStatus::Running && state->process) {
-                    if (!state->process->is_running()) {
+                    if (!infrastructure::QemuAdapter::is_process_alive(state->process->process_id())) {
+                        if (!state->process->is_stopped()) {
+                            state->process->set_status(ProcessStatus::Exited);
+                        }
                         logger_.warning("QEMU process died for VM: {}", vm_id.value());
                         VMStatus old_status = state->vm->status();
                         state->vm->set_status(VMStatus::Error);
@@ -530,7 +639,8 @@ void VMManagerImpl::monitor_vm_status() {
             logger_.error("Error in VM monitoring thread: {}", e.what());
         }
         
-        std::this_thread::sleep_for(status_check_interval_);
+        std::unique_lock lock(monitoring_wake_mutex_);
+        monitoring_wake_.wait_for(lock, status_check_interval_, [this] { return !monitoring_active_.load(); });
     }
 }
 

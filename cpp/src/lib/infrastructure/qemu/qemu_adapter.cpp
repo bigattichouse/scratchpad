@@ -213,9 +213,10 @@ AccelerationType QemuAdapter::detect_best_acceleration() {
 bool QemuAdapter::is_acceleration_available(AccelerationType accel_type) {
     switch (accel_type) {
         case AccelerationType::KVM:
-            // Check for /dev/kvm on Linux
-            return std::filesystem::exists("/dev/kvm") &&
-                   std::filesystem::is_character_file("/dev/kvm");
+            // /dev/kvm must exist *and* be usable by this user (kvm group);
+            // otherwise QEMU fails with "Could not access KVM kernel module".
+            return std::filesystem::is_character_file("/dev/kvm") &&
+                   ::access("/dev/kvm", R_OK | W_OK) == 0;
             
         case AccelerationType::HVF:
             // Check if running on macOS with HVF support
